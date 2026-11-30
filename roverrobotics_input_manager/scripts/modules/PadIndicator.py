@@ -86,6 +86,7 @@ BATT_LOW_SOC = 0.25
 BATT_CRIT_SOC = 0.10
 BATT_PULSE_LOW_S = 30.0
 BATT_PULSE_CRIT_S = 10.0
+BATT_REST_S = 3.0            # pack voltage recovers within a few seconds of the motors stopping
 # The driver FATALs ~1 s after CAN frames stop (CommCan TIMEOUT_MS_ 1000) and its
 # death takes joy_manager down with it, so the cue must fire inside that window.
 # /robot_status runs at 60 Hz, so 0.7 s is 40+ missed messages: not a hiccup.
@@ -106,6 +107,7 @@ class PadIndicator:
         self._pad_stale = False
         self._autonomy = False
         self._moving = False
+        self._still_since = time.monotonic()
         self._soc = None
         self._charging = False
         self._driver_seen = None
@@ -131,13 +133,19 @@ class PadIndicator:
         self._link_stop = bool(stopped)
 
     def set_moving(self, moving):
-        self._moving = bool(moving)
+        moving = bool(moving)
+        if self._moving and not moving:
+            self._still_since = time.monotonic()
+        self._moving = moving
 
     def set_autonomy(self, active):
         self._autonomy = bool(active)
 
     def set_battery(self, soc, charging):
-        self._soc = soc
+        # SOC is voltage-derived, so load sag and regen fake it: only take it once the motors rest
+        rested = not self._moving and time.monotonic() - self._still_since >= BATT_REST_S
+        if self._soc is None or soc is None or rested:
+            self._soc = soc
         self._charging = bool(charging)
 
     def set_hardware_fault(self, faulted):
