@@ -139,7 +139,6 @@ Everything is inside ``~/rover_workspace/src/roverrobotics_ros2``:
 | ``roverrobotics_driver/launch/`` | Launch files that start the robot (``max.launch.py``, ``max_teleop.launch.py`` and so on) | Rarely |
 | ``roverrobotics_description/urdf/`` | The 3D model of each robot and where each sensor is mounted | Only if you move a sensor |
 | ``roverrobotics_driver/src`` and ``library/`` | The driver's source code | No |
-| ``roverrobotics_gazebo/`` | Simulation | Only for simulation |
 
 The MAX has one config per wheel size: ``max_130_config.yaml`` for 13 inch wheels and ``max_150_config.yaml`` for 15 inch. The install script points the MAX launch files at the right one.
 
@@ -748,16 +747,21 @@ A PS4 controller must reconnect itself: after pairing, press its PS button rathe
 **The wheels keep turning for about a second after the service is stopped.** When the driver exits cleanly it sends a brake command to every motor controller, but only if systemd lets it shut down in order. The service installed by ``setup_rover.sh`` does this (``KillMode=mixed``, ``KillSignal=SIGINT``). On a robot installed before this change, re-run ``./setup_rover.sh --with-service``. A hard crash or ``kill -9`` cannot send the brake; to cover that case, set a *Timeout Brake Current* on each VESC in VESC Tool so the controllers brake rather than coast.
 
 ## Simulation with Gazebo
-Our ROS2 packages now support simulations for all robots! The ``roverrobotics_gazebo`` package implements all of the simulation launches. You can launch your simulation using the following:
+The simulation has its own repository: **[Rover Land](https://github.com/RoverRobotics/rover_land)** (ROS 2 Jazzy, Gazebo Harmonic). It has test worlds (a mobility course with ramps, stairs and rubble, a warehouse with loading docks, an apartment, a farm and a city block), every Rover robot including the tracked Pro with flippers, several robots in one world, a drone, and PS5/PS4 driving. Its README walks through the whole install, starting from a fresh Ubuntu 24.04.
+
+The robot models it uses are the ones in this repository (``roverrobotics_description``), so the simulated robots match the real ones; Rover Land's ``rover.repos`` fetches this repository for you:
+
 ```bash
-ros2 launch roverrobotics_gazebo <robot>_gazebo.launch.py
+mkdir -p ~/rover_ws/src && cd ~/rover_ws/src
+git clone -b jazzy https://github.com/RoverRobotics/rover_land.git
+vcs import < rover_land/rover.repos
+cd ~/rover_ws && rosdep install --from-paths src --ignore-src -y
+colcon build --symlink-install --packages-up-to roverrobotics_gazebo
+source install/setup.bash
+ros2 launch roverrobotics_gazebo world.launch.py
 ```
-*Valid ``<robot>`` options are: ``2wd_rover, 4wd_rover, flipper, mini, mini_2wd, miti, miti_65, max, mega``*
 
-The 2wd_rover and 4wd_rover replace the Rover Zero and Rover Pro since they have the same footprint. The 2wd_rover implements our chassis with two driven front wheels and two rear casters and the 4wd_rover implements our chassis with 4 driven wheels in a skid steer configuration.
-
-Note: You have to install gazebo specifically for ROS. Our install script does not install gazebo. To install gazebo:
-```sudo apt install ros-{DISTRO}-ros-gz```
+The package inside Rover Land keeps the name ``roverrobotics_gazebo``, so existing launch commands (``ros2 launch roverrobotics_gazebo <robot>_gazebo.launch.py``) still work once it is installed. If you have an older clone of this repository that still contains ``roverrobotics_gazebo/``, ``git pull`` first, or colcon reports two packages with the same name.
 
 ## Adding Sensors (IMU, LiDAR, GPS, Camera)
 

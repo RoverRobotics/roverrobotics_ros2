@@ -37,7 +37,7 @@ jobs:
           source /opt/ros/$ROS_DISTRO/setup.bash
           colcon build --event-handlers console_cohesion+ --cmake-args -DCMAKE_BUILD_TYPE=Release
 
-      # linters off until roverrobotics_gazebo lint errors are fixed
+      # ament linters are off for now
       - name: Test
         run: |
           source /opt/ros/$ROS_DISTRO/setup.bash

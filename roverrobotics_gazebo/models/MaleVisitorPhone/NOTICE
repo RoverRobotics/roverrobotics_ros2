@@ -1,6 +1,0 @@
-MaleVisitorPhone by Open Robotics, from Gazebo Fuel
-https://fuel.gazebosim.org/1.0/OpenRobotics/models/MaleVisitorPhone
-License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). This copy is not under the
-roverrobotics_gazebo package license. Changed: only the walk and idle clips kept (transition clips,
-thumbnails and static_model.sdf dropped), model.sdf trimmed to match, unused per-vertex COLOR input
-removed from both DAEs. Details: roverrobotics_gazebo/worlds/ATTRIBUTION.md.

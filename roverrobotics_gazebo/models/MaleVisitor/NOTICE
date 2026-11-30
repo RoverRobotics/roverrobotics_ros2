@@ -1,5 +1,0 @@
-MaleVisitor: "Male visitor" by Wan Yi Seow, Open Robotics, from Gazebo Fuel
-https://fuel.gazebosim.org/1.0/OpenRobotics/models/Male%20visitor
-License: CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
-Changed for the Rover test worlds: thumbnails dropped; unused per-vertex COLOR input removed from
-MaleVisitorWalk.dae. Details: roverrobotics_gazebo/worlds/ATTRIBUTION.md.

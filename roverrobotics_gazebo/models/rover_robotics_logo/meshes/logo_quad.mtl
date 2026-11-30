@@ -1,7 +1,0 @@
-# placeholder; the SDF <material> applies
-newmtl logo_quad
-Ka 1 1 1
-Kd 1 1 1
-Ks 0 0 0
-d 1
-illum 1
