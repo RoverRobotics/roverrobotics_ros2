@@ -15,7 +15,15 @@
     <test_depend>ament_lint_auto</test_depend>
     <test_depend>ament_lint_common</test_depend>
 
+    <test_depend>ament_cmake_pytest</test_depend>
+    <test_depend>python3-pytest</test_depend>
+
     <depend>rclpy</depend>
+    <exec_depend>geometry_msgs</exec_depend>
+    <exec_depend>sensor_msgs</exec_depend>
+    <exec_depend>std_msgs</exec_depend>
+    <exec_depend>diagnostic_msgs</exec_depend>
+    <exec_depend>python3-yaml</exec_depend>
     <exec_depend>joy</exec_depend>
 
     <export>

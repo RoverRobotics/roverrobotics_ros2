@@ -76,4 +76,23 @@ install(TARGETS
   roverrobotics_driver
   DESTINATION lib/${PROJECT_NAME})
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
+
+  ament_add_gtest(test_librover
+    test/test_kinematics.cpp
+    test/test_pid.cpp
+    test/test_motion_control.cpp
+    test/test_vesc.cpp
+    library/librover/src/control.cpp
+    library/librover/src/vesc.cpp
+    TIMEOUT 120)
+  target_include_directories(test_librover PRIVATE library/librover/include)
+  target_compile_definitions(test_librover PRIVATE CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+
+  ament_add_pytest_test(test_configs test/test_configs.py
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+
 ament_package()
