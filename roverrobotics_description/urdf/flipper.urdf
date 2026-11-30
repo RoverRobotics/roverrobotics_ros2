@@ -11,7 +11,7 @@
            sensors:=true   adds the RPLidar S2 and the IMU on the dev payload (Gazebo
                            sensors included), as on the wheeled Pro. Default false.
            sim_wheels:=true
-                           Gazebo only (pro_tracked_sim.launch.py sets it). Each belt
+                           Gazebo only (Rover Land's launch files set it). Each belt
                            (main tracks, front and rear arms) becomes a row of overlapping
                            driven rollers that follow the belt outline, driven by DiffDrive
                            at one belt speed per side. Replaces the TrackedVehicle model,
@@ -355,7 +355,8 @@
     </gazebo>
 
     <!-- Gazebo (gz-sim 8): tracks, flipper and joint state.
-         Topics are bridged by roverrobotics_gazebo/launch/pro_tracked_sim.launch.py. -->
+         Topics are bridged by the roverrobotics_gazebo package in the Rover Land repository
+         (github.com/RoverRobotics/rover_land). -->
     <!-- sim_wheels: every roller of a side turns at one belt speed. One DiffDrive per
          roller radius, all on the same Twist topic and limits; the hub-radius group
          (main track rollers + arm hub rollers) publishes odometry and odom -> base_link
@@ -402,7 +403,7 @@
     </xacro:macro>
 
     <!-- sim_wheels: tread lugs that run round every belt at the belt speed measured from its roller
-         joints (visual only: roverrobotics_gazebo's rover_track_visuals system adds and moves them;
+         joints (visual only: the rover_track_visuals system of Rover Land's roverrobotics_gazebo adds and moves them;
          no links, no physics). Outline = hull of the end rollers / arm hub and tip. -->
     <xacro:macro name="lug_rollers" params="prefix i n r0 r1">
         <roller joint="${prefix}_${i}_joint" radius="${r0 - (r0 - r1) * i / (n - 1)}"/>
