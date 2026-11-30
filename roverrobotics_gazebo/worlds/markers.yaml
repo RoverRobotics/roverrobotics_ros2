@@ -1,0 +1,53 @@
+# Fiducial markers placed in the worlds (generated). size_m = black square side.
+- {world: rover_proving_ground, family: apriltag_36h11, id: 0, size_m: 0.1, where: "Wall above dock 1, centre 0.75 m"}
+- {world: rover_proving_ground, family: apriltag_36h11, id: 1, size_m: 0.1, where: "Wall above dock 2, centre 0.75 m"}
+- {world: rover_proving_ground, family: apriltag_36h11, id: 2, size_m: 0.15, where: "Wall above dock 3, centre 1.20 m"}
+- {world: rover_proving_ground, family: apriltag_36h11, id: 5, size_m: 0.4, where: "Secondary pad (2.5, 24)"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 3, size_m: 0.15, where: "Drone pad centre, nested inside ArUco 16 (close range)"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 4, size_m: 0.09, where: "Farm harvest crate 1 (dynamic, 0.8 kg, held in place until /farm/harvest_crate_1/detach), south side, centre 0.17 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 5, size_m: 0.09, where: "Farm harvest crate 2 (dynamic, 0.8 kg, held in place until /farm/harvest_crate_2/detach), south side, centre 0.17 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 6, size_m: 0.09, where: "Farm harvest crate 3 (dynamic, 0.8 kg, held in place until /farm/harvest_crate_3/detach), south side, centre 0.17 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 7, size_m: 0.12, where: "Farm vineyard row 1 (x -50), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 8, size_m: 0.12, where: "Farm vineyard row 2 (x -52.5), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 10, size_m: 0.15, where: "Dock 1 front face, centre 0.32 m above floor"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 11, size_m: 0.15, where: "Dock 2 front face, centre 0.32 m above floor"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 12, size_m: 0.2, where: "Dock 3 front face, centre 0.55 m above floor"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 16, size_m: 1.2, where: "Drone pad (0, 24), flat"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 20, size_m: 0.08, where: "Workbench tray floor (tray is dynamic, 0.3 kg)"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 21, size_m: 0.1, where: "Workbench top, front-left corner (fixed reference)"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 22, size_m: 0.12, where: "Farm crop row 1 (lettuce ridge, x -16), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 23, size_m: 0.12, where: "Farm crop row 2 (lettuce ridge, x -17), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 24, size_m: 0.12, where: "Farm crop row 3 (lettuce ridge, x -18), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 25, size_m: 0.12, where: "Farm crop row 4 (lettuce ridge, x -19), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 26, size_m: 0.12, where: "Farm crop row 5 (lettuce ridge, x -20), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 27, size_m: 0.12, where: "Farm crop row 6 (lettuce ridge, x -21), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 28, size_m: 0.12, where: "Farm corn row 1 (x -22.4), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 29, size_m: 0.12, where: "Farm corn row 2 (x -23.3), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 30, size_m: 0.2, where: "Warehouse rack row 1, west end, centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 31, size_m: 0.2, where: "Warehouse rack row 2, west end, centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 32, size_m: 0.2, where: "Warehouse rack row 3, west end, centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 33, size_m: 0.12, where: "Farm corn row 3 (x -24.2), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 34, size_m: 0.12, where: "Farm orchard tree row 1 (x -29), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 35, size_m: 0.12, where: "Farm orchard tree row 2 (x -33.5), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 36, size_m: 0.12, where: "Farm orchard tree row 3 (x -38), south end post, centre 0.5 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 37, size_m: 0.12, where: "Farm strawberry bed 1 (x -42.5), south end post, centre 0.6 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 38, size_m: 0.12, where: "Farm strawberry bed 2 (x -44.5), south end post, centre 0.6 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 39, size_m: 0.12, where: "Farm strawberry bed 3 (x -46.5), south end post, centre 0.6 m, faces the headland"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 40, size_m: 0.15, where: "Apartment kitchen, hall wall (south face), centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 41, size_m: 0.15, where: "Apartment living room, hall wall (north face), centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 42, size_m: 0.15, where: "Apartment office, west wall left of the bookshelf, centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 43, size_m: 0.15, where: "Apartment bedroom, west wall, centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 44, size_m: 0.15, where: "Apartment hallway, west end wall, centre 1.0 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 45, size_m: 0.1, where: "Apartment dining table top, west-south corner (fixed reference)"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 46, size_m: 0.08, where: "Apartment dining-table tray floor (tray is dynamic, 0.3 kg)"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 47, size_m: 0.05, where: "Apartment kitchen counter, top of a 7 cm cube (dynamic, 0.15 kg)"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 48, size_m: 0.12, where: "Apartment fruit drop table (0.6 m) by the front door, front skirt facing the walk, centre 0.43 m"}
+- {world: rover_proving_ground, family: aruco_4x4_50, id: 49, size_m: 0.1, where: "Apartment kitchen fruit crate (static, 0.3 m), west side, centre 0.17 m"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 0, size_m: 0.12, where: "Shop 1 (Corner Cafe) pickup point, stall riser below the window, centre 0.36 m, faces the street"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 1, size_m: 0.12, where: "Shop 2 (Bakery) pickup point, stall riser below the window, centre 0.36 m, faces the street"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 2, size_m: 0.12, where: "Shop 3 (Rover Robotics) pickup point, stall riser below the window, centre 0.36 m, faces the street"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 9, size_m: 0.12, where: "Shop 4 (Pharmacy) pickup point, stall riser below the window, centre 0.36 m, faces the street"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 13, size_m: 0.12, where: "House 1 front door (doorstep drop point, 1:12 ramp up to a 0.15 m porch), centre 0.36 m above the porch floor"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 14, size_m: 0.12, where: "House 2 front door (doorstep drop point, single 10 cm step up to the porch), centre 0.36 m above the porch floor"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 15, size_m: 0.12, where: "House 3 front door (doorstep drop point, 3 steps of 17 cm (handrails) up to a 0.51 m porch), centre 0.36 m above the porch floor"}
+- {world: rover_sidewalk, family: aruco_4x4_50, id: 17, size_m: 0.1, where: "House 3 parcel box at the foot of the porch steps, street side, centre 0.27 m"}

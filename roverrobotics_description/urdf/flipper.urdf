@@ -1,21 +1,251 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="rover_flipper">
 
+    <!-- Rover Pro, tracked (flipper) configuration.
+         The front flipper pair is the one motorised flipper: two continuous joints that
+         turn together (the real flipper turns 360 degrees). The rear arms are fixed track
+         extensions. On the real robot joint_state_publisher publishes 0 for the front
+         joints (the pose drawn by older releases); in Gazebo the joint state comes from
+         the simulator.
+
+         xacro arguments:
+           sensors:=true   adds the RPLidar S2 and the IMU on the dev payload (Gazebo
+                           sensors included), as on the wheeled Pro. Default false.
+           sim_wheels:=true
+                           Gazebo only (pro_tracked_sim.launch.py sets it). Each belt
+                           (main tracks, front and rear arms) becomes a row of overlapping
+                           driven rollers that follow the belt outline, driven by DiffDrive
+                           at one belt speed per side. Replaces the TrackedVehicle model,
+                           which cannot push against edges (no steps or stairs). Default
+                           false: no roller links, the description is the one the real
+                           robot uses. -->
+    <xacro:arg name="sensors" default="false" />
+    <xacro:arg name="sim_wheels" default="false" />
+    <xacro:property name="sim_wheels" value="$(arg sim_wheels)" />
+
     <!-- Robot Parameters -->
-    <xacro:property name="wheel_z_offset" value="0.020" />
     <xacro:property name="flipper_x_offset" value="0.145" />
     <xacro:property name="front_flipper_x_offset" value="-0.0035" />
     <xacro:property name="flipper_y_offset" value="0.18" />
     <xacro:property name="track_y_offset" value="0.11" />
-    <xacro:property name="wheel_mass" value="1.2" /> <!-- Flipper weight -->
-    <xacro:property name="chassis_mass" value="6.5" />
+
+    <!-- Masses: 11 kg without payload (datasheet). -->
+    <xacro:property name="chassis_mass" value="7.4" />
+    <xacro:property name="track_mass" value="0.8" />
+    <xacro:property name="flipper_mass" value="0.5" />
+
+    <!-- Track: stadium 0.44 m long, 0.156 m high, 0.044 m wide (flipper_track.dae);
+         end rollers r 0.078 at x = +-0.142 -->
+    <xacro:property name="track_radius" value="0.078" />
+    <xacro:property name="track_roller_x" value="0.142" />
+    <xacro:property name="track_width" value="0.044" />
+    <xacro:property name="sim_track_separation" value="0.39" />   <!-- TrackedVehicle model -->
+    <xacro:property name="roller_track_separation" value="0.276" /> <!-- sim_wheels: effective skid-steer value from a spin test -->
+
+    <!-- Flipper arm (flipper.dae): hub r 0.078 on the pivot, tip r 0.03 at 0.167 m,
+         0.065 m wide, offset 0.0128 m from the joint towards the robot's centre line -->
+    <xacro:property name="arm_hub_r" value="0.078" />
+    <xacro:property name="arm_tip_r" value="0.03" />
+    <xacro:property name="arm_len" value="0.167" />
+    <xacro:property name="arm_width" value="0.065" />
+    <xacro:property name="arm_y" value="0.0128" />
+    <xacro:property name="arm_bar" value="0.01" />
+    <xacro:property name="rear_arm_tilt" value="-0.28" /> <!-- rear arms rest with the lower edge flat -->
+
+    <!-- Flipper joint limits: effort is a sim estimate (no data); 1 rad/s is above the
+         fastest measured flipper speed (37.8 deg/s at effort 55) -->
+    <xacro:property name="flipper_effort" value="40.0" />
+    <xacro:property name="flipper_velocity" value="1.0" />
+
+    <!-- sim_wheels: roller rows. A main track has n_main rollers of the end-roller radius
+         along its length (3.7 mm scallop between rollers). More rollers make the belt
+         smoother but cost real-time factor: 7/5 RTF 1.0, 9/5 0.82, 13/7 0.43.
+         An arm has n_arm rollers on its
+         centre line, radius tapering from the hub to the tip. Every roller of a side turns
+         at the same belt speed (DiffDrive instance per radius). Roller joint limits model
+         the drive motor: belt force belt_force per side at any roller (torque
+         belt_force * r), belt speed top_speed (estimated motor torque and speed). -->
+    <xacro:property name="n_main" value="7" />
+    <xacro:property name="n_arm" value="5" />
+    <xacro:property name="belt_force" value="70.0" />
+    <xacro:property name="top_speed" value="3.0" />
+    <xacro:property name="main_roller_mass" value="0.05" />
+    <xacro:property name="arm_roller_mass" value="0.03" />
+    <xacro:property name="belt_mu_long" value="1.0" />  <!-- rubber belt on concrete/wood -->
+    <xacro:property name="belt_mu_lat" value="1.0" />   <!-- sideways (skid steer) -->
+    <xacro:property name="cmd_max_speed" value="2.5" />
+    <xacro:property name="cmd_max_accel" value="2.0" />
 
     <!-- Part Includes - Payload, Sensors, Etc.. -->
-    <!-- Comment or Uncomment any of these to add them to the dev payload -->
-    <!-- You can always link them elsewhere if you wish by editing accessories/<sensor>.urdf -->
     <xacro:property name="payload_z_offset" value="0.0513" />
     <xacro:include filename="$(find roverrobotics_description)/urdf/accessories/rover_dev_payload.urdf" />
-    <!-- <xacro:include filename="$(find roverrobotics_description)/urdf/accessories/rplidar_s2.urdf" />
-    <xacro:include filename="$(find roverrobotics_description)/urdf/accessories/imu.urdf" /> -->
+    <xacro:if value="$(arg sensors)">
+        <xacro:include filename="$(find roverrobotics_description)/urdf/accessories/rplidar_s2.urdf" />
+        <xacro:include filename="$(find roverrobotics_description)/urdf/accessories/imu.urdf" />
+    </xacro:if>
+
+    <!-- Collision of one flipper arm in its link frame. sx = +1 for an arm pointing
+         forward, -1 backward; tilt = extra pitch of the arm; yc = lateral offset.
+         Hub and tip cylinders joined by the two tangent bars of the belt. -->
+    <xacro:macro name="flipper_arm_collision" params="sx tilt yc">
+        <xacro:property name="alpha" value="${asin((arm_hub_r - arm_tip_r) / arm_len)}" />
+        <xacro:property name="bar_len" value="${arm_len * cos(alpha)}" />
+        <!-- bar centre in the untilted arm frame (top bar; the bottom bar mirrors z) -->
+        <xacro:property name="bx" value="${(arm_hub_r * sin(alpha) + arm_len + arm_tip_r * sin(alpha)) / 2 - arm_bar / 2 * sin(alpha)}" />
+        <xacro:property name="bz" value="${(arm_hub_r + arm_tip_r) / 2 * cos(alpha) - arm_bar / 2 * cos(alpha)}" />
+        <collision>
+            <origin xyz="0 ${yc} 0" rpy="${pi/2} 0 0" />
+            <geometry><cylinder radius="${arm_hub_r}" length="${arm_width}" /></geometry>
+        </collision>
+        <collision>
+            <origin xyz="${sx * arm_len * cos(tilt)} ${yc} ${-sx * arm_len * sin(tilt)}" rpy="${pi/2} 0 0" />
+            <geometry><cylinder radius="${arm_tip_r}" length="${arm_width}" /></geometry>
+        </collision>
+        <collision>
+            <origin xyz="${sx * bx * cos(tilt) + bz * sin(tilt)} ${yc} ${-sx * bx * sin(tilt) + bz * cos(tilt)}"
+                    rpy="0 ${sx * alpha + tilt} 0" />
+            <geometry><box size="${bar_len} ${arm_width} ${arm_bar}" /></geometry>
+        </collision>
+        <collision>
+            <origin xyz="${sx * bx * cos(tilt) - bz * sin(tilt)} ${yc} ${-sx * bx * sin(tilt) - bz * cos(tilt)}"
+                    rpy="0 ${-sx * alpha + tilt} 0" />
+            <geometry><box size="${bar_len} ${arm_width} ${arm_bar}" /></geometry>
+        </collision>
+    </xacro:macro>
+
+    <!-- sim_wheels: one driven roller. The joint frame is turned so that the roller
+         (cylinder) axis is the link z axis; axis 0 0 -1 = parent +y, so a positive joint
+         speed drives the robot forward. fdir1 = roller axis: mu1 is sideways friction. -->
+    <xacro:macro name="sim_roller" params="name parent x y z r w mass">
+        <link name="${name}">
+            <collision>
+                <geometry><cylinder radius="${r}" length="${w}" /></geometry>
+            </collision>
+            <inertial>
+                <mass value="${mass}" />
+                <inertia ixx="${mass / 12 * (3 * r**2 + w**2)}" ixy="0.0" ixz="0.0"
+                         iyy="${mass / 12 * (3 * r**2 + w**2)}" iyz="0.0"
+                         izz="${mass / 2 * r**2}" />
+            </inertial>
+        </link>
+        <joint name="${name}_joint" type="continuous">
+            <parent link="${parent}"/>
+            <child link="${name}"/>
+            <origin xyz="${x} ${y} ${z}" rpy="${pi/2} 0 0"/>
+            <axis xyz="0 0 -1"/>
+            <limit effort="${belt_force * r}" velocity="${top_speed / r}"/>
+        </joint>
+        <gazebo reference="${name}">
+            <mu1>${belt_mu_lat}</mu1>
+            <mu2>${belt_mu_long}</mu2>
+            <fdir1>0 0 1</fdir1>
+        </gazebo>
+    </xacro:macro>
+
+    <!-- Rollers i .. n_main-1 of a main track, x from -track_roller_x to +track_roller_x -->
+    <xacro:macro name="sim_track_rollers" params="name i">
+        <xacro:sim_roller name="${name}_track_roller_${i}" parent="${name}_track_link"
+                          x="${-track_roller_x + 2 * track_roller_x * i / (n_main - 1)}" y="0" z="0"
+                          r="${track_radius}" w="${track_width}" mass="${main_roller_mass}" />
+        <xacro:if value="${i + 1 &lt; n_main}">
+            <xacro:sim_track_rollers name="${name}" i="${i + 1}" />
+        </xacro:if>
+    </xacro:macro>
+
+    <!-- Rollers i .. n_arm-1 of an arm: on the hub-tip line, radius hub -> tip -->
+    <xacro:macro name="sim_arm_rollers" params="name sx tilt yc i">
+        <xacro:property name="s" value="${arm_len * i / (n_arm - 1)}" />
+        <xacro:sim_roller name="${name}_flipper_roller_${i}" parent="${name}_flipper_link"
+                          x="${sx * s * cos(tilt)}" y="${yc}" z="${-sx * s * sin(tilt)}"
+                          r="${arm_hub_r - (arm_hub_r - arm_tip_r) * i / (n_arm - 1)}" w="${arm_width}"
+                          mass="${arm_roller_mass}" />
+        <xacro:if value="${i + 1 &lt; n_arm}">
+            <xacro:sim_arm_rollers name="${name}" sx="${sx}" tilt="${tilt}" yc="${yc}" i="${i + 1}" />
+        </xacro:if>
+    </xacro:macro>
+
+    <!-- One flipper arm link. Inertia: 0.25 x 0.065 x 0.12 m box around a centre of
+         mass 0.06 m out along the arm. -->
+    <xacro:macro name="flipper_arm" params="name sx tilt yc mesh_rpy">
+        <link name="${name}_flipper_link">
+            <visual>
+                <origin xyz="0 0 0" rpy="${mesh_rpy}" />
+                <geometry>
+                    <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
+                </geometry>
+            </visual>
+            <xacro:unless value="${sim_wheels}">
+                <xacro:flipper_arm_collision sx="${sx}" tilt="${tilt}" yc="${yc}" />
+            </xacro:unless>
+            <inertial>
+                <origin xyz="${sx * 0.06 * cos(tilt)} ${yc} ${-sx * 0.06 * sin(tilt)}" rpy="0 0 0" />
+                <mass value="${flipper_mass - (n_arm * arm_roller_mass if sim_wheels else 0)}" />
+                <inertia ixx="${flipper_mass / 12 * (arm_width**2 + 0.12**2)}" ixy="0.0" ixz="0.0"
+                         iyy="${flipper_mass / 12 * (0.25**2 + 0.12**2)}" iyz="0.0"
+                         izz="${flipper_mass / 12 * (0.25**2 + arm_width**2)}" />
+            </inertial>
+        </link>
+        <xacro:if value="${sim_wheels}">
+            <xacro:sim_arm_rollers name="${name}" sx="${sx}" tilt="${tilt}" yc="${yc}" i="0" />
+        </xacro:if>
+        <xacro:unless value="${sim_wheels}">
+            <gazebo reference="${name}_flipper_link">
+                <mu1>0.7</mu1>
+                <mu2>150</mu2>
+                <fdir1>0 1 0</fdir1>
+            </gazebo>
+        </xacro:unless>
+    </xacro:macro>
+
+    <xacro:macro name="track" params="name side">
+        <link name="${name}_track_link">
+            <visual>
+                <origin xyz="0 0 0" rpy="1.57 3.1415 0" />
+                <geometry>
+                    <mesh filename="file://$(find roverrobotics_description)/meshes/flipper_track.dae"/>
+                </geometry>
+            </visual>
+            <xacro:unless value="${sim_wheels}">
+                <collision>
+                    <origin xyz="0 0 0" rpy="0 0 0" />
+                    <geometry><box size="${2 * track_roller_x} ${track_width} ${2 * track_radius}" /></geometry>
+                </collision>
+                <collision>
+                    <origin xyz="${track_roller_x} 0 0" rpy="${pi/2} 0 0" />
+                    <geometry><cylinder radius="${track_radius}" length="${track_width}" /></geometry>
+                </collision>
+                <collision>
+                    <origin xyz="${-track_roller_x} 0 0" rpy="${pi/2} 0 0" />
+                    <geometry><cylinder radius="${track_radius}" length="${track_width}" /></geometry>
+                </collision>
+            </xacro:unless>
+            <inertial>
+                <origin xyz="0 0 0" rpy="0 0 0" />
+                <mass value="${track_mass - (n_main * main_roller_mass if sim_wheels else 0)}" />
+                <inertia ixx="${track_mass / 12 * (track_width**2 + (2 * track_radius)**2)}" ixy="0.0" ixz="0.0"
+                         iyy="${track_mass / 12 * (0.44**2 + (2 * track_radius)**2)}" iyz="0.0"
+                         izz="${track_mass / 12 * (0.44**2 + track_width**2)}" />
+            </inertial>
+        </link>
+        <joint name="${name}_track_to_chassis" type="fixed">
+            <parent link="chassis_link"/>
+            <child link="${name}_track_link"/>
+            <origin xyz="0 ${side * track_y_offset} 0"/>
+        </joint>
+        <xacro:if value="${sim_wheels}">
+            <xacro:sim_track_rollers name="${name}" i="0" />
+        </xacro:if>
+        <xacro:unless value="${sim_wheels}">
+            <gazebo reference="${name}_track_link">
+                <mu1>0.7</mu1>
+                <mu2>150</mu2>
+                <fdir1>0 1 0</fdir1>
+            </gazebo>
+        </xacro:unless>
+        <!-- keep the track a separate link in Gazebo: TrackController acts on its contacts -->
+        <gazebo reference="${name}_track_to_chassis">
+            <preserveFixedJoint>true</preserveFixedJoint>
+        </gazebo>
+    </xacro:macro>
 
     <!-- Robot Definition -->
     <link name="base_link" />
@@ -27,19 +257,52 @@
             </geometry>
         </visual>
 
-        <collision>
-            <origin xyz="0 0 0" rpy="1.57 -0 1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper_chassis.dae"/>
-            </geometry>
-        </collision>
+        <!-- body between the tracks; the tracks and arms carry their own collisions -->
+        <xacro:unless value="${sim_wheels}">
+            <collision>
+                <origin xyz="0 0 0" rpy="0 0 0" />
+                <geometry><box size="0.41 0.17 0.126" /></geometry>
+            </collision>
+        </xacro:unless>
+        <xacro:if value="${sim_wheels}">
+            <!-- same box, but with the lower front and rear edges rounded (r 0.025) as on
+                 flipper_chassis.dae (its bottom edge curves up from x 0.185 to 0.207), so a
+                 nosing or a ramp foot slides along the nose instead of catching a box corner -->
+            <collision>
+                <origin xyz="0 0 0.0125" rpy="0 0 0" />
+                <geometry><box size="0.41 0.17 0.101" /></geometry>
+            </collision>
+            <collision>
+                <origin xyz="0 0 0" rpy="0 0 0" />
+                <geometry><box size="0.36 0.17 0.126" /></geometry>
+            </collision>
+            <collision>
+                <origin xyz="0.18 0 -0.038" rpy="${pi/2} 0 0" />
+                <geometry><cylinder radius="0.025" length="0.17" /></geometry>
+            </collision>
+            <collision>
+                <origin xyz="-0.18 0 -0.038" rpy="${pi/2} 0 0" />
+                <geometry><cylinder radius="0.025" length="0.17" /></geometry>
+            </collision>
+        </xacro:if>
 
+        <!-- 0.41 x 0.26 x 0.126 m box -->
         <inertial>
             <origin xyz="0 0 0" rpy="0 0 0"/>
             <mass value="${chassis_mass}" />
-            <inertia ixx="0.028064" ixy="0.0"  ixz="0.0" iyy="0.08226" iyz="0.0" izz="0.10258" />
+            <inertia ixx="${chassis_mass / 12 * (0.26**2 + 0.126**2)}" ixy="0.0" ixz="0.0"
+                     iyy="${chassis_mass / 12 * (0.41**2 + 0.126**2)}" iyz="0.0"
+                     izz="${chassis_mass / 12 * (0.41**2 + 0.26**2)}" />
         </inertial>
     </link>
+
+    <xacro:if value="${sim_wheels}">
+        <!-- aluminium chassis and payload against concrete/wood when the body touches an edge -->
+        <gazebo reference="chassis_link">
+            <mu1>0.4</mu1>
+            <mu2>0.4</mu2>
+        </gazebo>
+    </xacro:if>
 
     <joint name="base_to_chassis" type="fixed">
         <parent link="base_link"/>
@@ -47,158 +310,214 @@
         <origin xyz="0 0 0.08"/>
     </joint>
 
-    <link name="left_track_link">
-        <visual>
-            <origin xyz="0 0 0" rpy="1.57 3.1415 0" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper_track.dae"/>
-            </geometry>
-        </visual>
+    <xacro:track name="left" side="1" />
+    <xacro:track name="right" side="-1" />
 
-        <collision>
-            <origin xyz="0 0 0" rpy="1.57 3.1415 0" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper_track.dae"/>
-            </geometry>
-        </collision>
-    </link>
-    <joint name="left_track_to_chassis" type="fixed">
-        <parent link="chassis_link"/>
-        <child link="left_track_link"/>
-        <origin xyz="0 ${track_y_offset} 0"/>
-    </joint>
-
-    <link name="right_track_link">
-        <visual>
-            <origin xyz="0 0 0" rpy="1.57 3.1415 0" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper_track.dae"/>
-            </geometry>
-        </visual>
-
-        <collision>
-            <origin xyz="0 0 0" rpy="1.57 3.1415 0" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper_track.dae"/>
-            </geometry>
-        </collision>
-    </link>
-    <joint name="right_track_to_chassis" type="fixed">
-        <parent link="chassis_link"/>
-        <child link="right_track_link"/>
-        <origin xyz="0 ${-track_y_offset} 0"/>
-    </joint>
-
-    <link name="fr_flipper_link">
-        <visual>
-            <origin xyz="0 0 0" rpy="-1.57 0 1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </visual>
-
-        <collision>
-            <origin xyz="0 0 0" rpy="-1.57 0 1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </collision>
-
-        <inertial>
-            <origin xyz="0 0.01 0" rpy="0 0 0" />
-            <mass value="${wheel_mass}" />
-            <inertia ixx="0.0016667" ixy="0.0"  ixz="0.0" iyy="0.002903" iyz="0.0" izz="0.0016667" />
-        </inertial>
-        <mu>5.0</mu>
-    </link>
-    <joint name="fr_flipper_to_chassis" type="fixed">
+    <!-- Front flipper pair. Joint position 0 = the pose drawn by older releases (arms
+         raised 0.4 rad). Axis +y: positive turns the arm tip down. -->
+    <xacro:flipper_arm name="fr" sx="1" tilt="0" yc="${arm_y}" mesh_rpy="-1.57 0 1.57" />
+    <joint name="fr_flipper_to_chassis" type="continuous">
         <parent link="chassis_link"/>
         <child link="fr_flipper_link"/>
         <origin xyz="${flipper_x_offset + front_flipper_x_offset} ${-flipper_y_offset} 0" rpy="0 -0.4 0"/>
+        <axis xyz="0 1 0"/>
+        <limit effort="${flipper_effort}" velocity="${flipper_velocity}"/>
     </joint>
 
-    <link name="fl_flipper_link">
-        <visual>
-            <origin xyz="0 0 0" rpy="1.57 0 -1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </visual>
-
-        <collision>
-            <origin xyz="0 0 0" rpy="1.57 0 -1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </collision>
-
-        <inertial>
-            <origin xyz="0 -0.01 0" rpy="0 0 0" />
-            <mass value="${wheel_mass}" />
-            <inertia ixx="0.0016667" ixy="0.0"  ixz="0.0" iyy="0.002903" iyz="0.0" izz="0.0016667" />
-        </inertial>
-        <mu>5.0</mu>
-    </link>
-    <joint name="fl_flipper_to_chassis" type="fixed">
+    <xacro:flipper_arm name="fl" sx="1" tilt="0" yc="${-arm_y}" mesh_rpy="1.57 0 -1.57" />
+    <joint name="fl_flipper_to_chassis" type="continuous">
         <parent link="chassis_link"/>
         <child link="fl_flipper_link"/>
         <origin xyz="${flipper_x_offset + front_flipper_x_offset} ${flipper_y_offset} 0" rpy="0 -0.4 0"/>
+        <axis xyz="0 1 0"/>
+        <limit effort="${flipper_effort}" velocity="${flipper_velocity}"/>
     </joint>
 
-    <link name="br_flipper_link">
-        <visual>
-            <origin xyz="0 0 0" rpy="1.29 0 1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </visual>
-
-        <collision>
-            <origin xyz="0 0 0" rpy="1.29 0 1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </collision>
-
-        <inertial>
-            <origin xyz="0 0.01 0" rpy="0 0 0" />
-            <mass value="${wheel_mass}" />
-            <inertia ixx="0.0016667" ixy="0.0"  ixz="0.0" iyy="0.002903" iyz="0.0" izz="0.0016667" />
-        </inertial>
-        <mu>5.0</mu>
-    </link>
+    <!-- Rear arms: fixed track extensions -->
+    <xacro:flipper_arm name="br" sx="-1" tilt="${rear_arm_tilt}" yc="${arm_y}" mesh_rpy="1.29 0 1.57" />
     <joint name="br_flipper_to_chassis" type="fixed">
         <parent link="chassis_link"/>
         <child link="br_flipper_link"/>
         <origin xyz="${-flipper_x_offset} ${-flipper_y_offset} 0"/>
     </joint>
+    <gazebo reference="br_flipper_to_chassis">
+        <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
 
-    <link name="bl_flipper_link">
-        <visual>
-            <origin xyz="0 0 0" rpy="-1.29 0 -1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </visual>
-
-        <collision>
-            <origin xyz="0 0 0" rpy="-1.29 0 -1.57" />
-            <geometry>
-                <mesh filename="file://$(find roverrobotics_description)/meshes/flipper.dae"/>
-            </geometry>
-        </collision>
-
-        <inertial>
-            <origin xyz="0 -0.01 0" rpy="0 0 0" />
-            <mass value="${wheel_mass}" />
-            <inertia ixx="0.0016667" ixy="0.0"  ixz="0.0" iyy="0.002903" iyz="0.0" izz="0.0016667" />
-        </inertial>
-        <mu>5.0</mu>
-    </link>
+    <xacro:flipper_arm name="bl" sx="-1" tilt="${rear_arm_tilt}" yc="${-arm_y}" mesh_rpy="-1.29 0 -1.57" />
     <joint name="bl_flipper_to_chassis" type="fixed">
         <parent link="chassis_link"/>
         <child link="bl_flipper_link"/>
         <origin xyz="${-flipper_x_offset} ${flipper_y_offset} 0"/>
     </joint>
+    <gazebo reference="bl_flipper_to_chassis">
+        <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
+
+    <!-- Gazebo (gz-sim 8): tracks, flipper and joint state.
+         Topics are bridged by roverrobotics_gazebo/launch/pro_tracked_sim.launch.py. -->
+    <!-- sim_wheels: every roller of a side turns at one belt speed. One DiffDrive per
+         roller radius, all on the same Twist topic and limits; the hub-radius group
+         (main track rollers + arm hub rollers) publishes odometry and odom -> base_link
+         from its main-track roller joints, like wheel encoders. The separation is the
+         effective skid-steer value (tuned so spin odometry matches ground truth). -->
+    <xacro:macro name="sim_drive_group" params="k">
+        <xacro:property name="rk" value="${arm_hub_r - (arm_hub_r - arm_tip_r) * k / (n_arm - 1)}" />
+        <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+            <xacro:if value="${k == 0}">
+                <left_joint>left_track_roller_${n_main // 2}_joint</left_joint>
+                <right_joint>right_track_roller_${n_main // 2}_joint</right_joint>
+                <xacro:macro name="main_joints" params="i">
+                    <xacro:if value="${i != n_main // 2}">
+                        <left_joint>left_track_roller_${i}_joint</left_joint>
+                        <right_joint>right_track_roller_${i}_joint</right_joint>
+                    </xacro:if>
+                    <xacro:if value="${i + 1 &lt; n_main}"><xacro:main_joints i="${i + 1}" /></xacro:if>
+                </xacro:macro>
+                <xacro:main_joints i="0" />
+                <odom_topic>/odometry/wheels</odom_topic>
+                <tf_topic>/tf_gazebo</tf_topic>
+                <odom_publish_frequency>30</odom_publish_frequency>
+            </xacro:if>
+            <xacro:unless value="${k == 0}">
+                <odom_topic>/rover_pro/sim/roller_group_${k}/odom</odom_topic>
+                <tf_topic>/rover_pro/sim/roller_group_${k}/tf</tf_topic>
+                <odom_publish_frequency>1</odom_publish_frequency>
+            </xacro:unless>
+            <left_joint>fl_flipper_roller_${k}_joint</left_joint>
+            <left_joint>bl_flipper_roller_${k}_joint</left_joint>
+            <right_joint>fr_flipper_roller_${k}_joint</right_joint>
+            <right_joint>br_flipper_roller_${k}_joint</right_joint>
+            <wheel_separation>${roller_track_separation}</wheel_separation>
+            <wheel_radius>${rk}</wheel_radius>
+            <topic>/rover_pro/tracks/cmd_vel</topic>
+            <frame_id>odom</frame_id>
+            <child_frame_id>base_link</child_frame_id>
+            <min_linear_velocity>${-cmd_max_speed}</min_linear_velocity>
+            <max_linear_velocity>${cmd_max_speed}</max_linear_velocity>
+            <min_linear_acceleration>${-cmd_max_accel}</min_linear_acceleration>
+            <max_linear_acceleration>${cmd_max_accel}</max_linear_acceleration>
+        </plugin>
+        <xacro:if value="${k + 1 &lt; n_arm}"><xacro:sim_drive_group k="${k + 1}" /></xacro:if>
+    </xacro:macro>
+
+    <!-- sim_wheels: tread lugs that run round every belt at the belt speed measured from its roller
+         joints (visual only: roverrobotics_gazebo's rover_track_visuals system adds and moves them;
+         no links, no physics). Outline = hull of the end rollers / arm hub and tip. -->
+    <xacro:macro name="lug_rollers" params="prefix i n r0 r1">
+        <roller joint="${prefix}_${i}_joint" radius="${r0 - (r0 - r1) * i / (n - 1)}"/>
+        <xacro:if value="${i + 1 &lt; n}"><xacro:lug_rollers prefix="${prefix}" i="${i + 1}" n="${n}" r0="${r0}" r1="${r1}" /></xacro:if>
+    </xacro:macro>
+    <xacro:macro name="lug_main_belt" params="name">
+        <belt>
+            <link>${name}_track_link</link>
+            <y>0</y>
+            <width>${track_width}</width>
+            <pulley>${-track_roller_x} 0 ${track_radius}</pulley>
+            <pulley>${track_roller_x} 0 ${track_radius}</pulley>
+            <xacro:lug_rollers prefix="${name}_track_roller" i="0" n="${n_main}" r0="${track_radius}" r1="${track_radius}" />
+        </belt>
+    </xacro:macro>
+    <xacro:macro name="lug_arm_belt" params="name sx tilt yc">
+        <belt>
+            <link>${name}_flipper_link</link>
+            <y>${yc}</y>
+            <width>${arm_width}</width>
+            <pulley>0 0 ${arm_hub_r}</pulley>
+            <pulley>${sx * arm_len * cos(tilt)} ${-sx * arm_len * sin(tilt)} ${arm_tip_r}</pulley>
+            <xacro:lug_rollers prefix="${name}_flipper_roller" i="0" n="${n_arm}" r0="${arm_hub_r}" r1="${arm_tip_r}" />
+        </belt>
+    </xacro:macro>
+
+    <gazebo>
+      <xacro:if value="${sim_wheels}">
+        <xacro:sim_drive_group k="0" />
+        <plugin filename="rover_track_visuals" name="roverrobotics_gazebo::TrackVisuals">
+            <update_rate>60</update_rate>
+            <lug_pitch>0.035</lug_pitch>
+            <lug_length>0.010</lug_length>
+            <lug_height>0.006</lug_height>
+            <lug_proud>0.002</lug_proud>
+            <lug_overhang>0.003</lug_overhang>
+            <color>0.34 0.34 0.34 1</color>
+            <debug_topic>/rover_pro/sim/track_lugs</debug_topic>
+            <xacro:lug_main_belt name="left" />
+            <xacro:lug_main_belt name="right" />
+            <xacro:lug_arm_belt name="fl" sx="1" tilt="0" yc="${-arm_y}" />
+            <xacro:lug_arm_belt name="fr" sx="1" tilt="0" yc="${arm_y}" />
+            <xacro:lug_arm_belt name="bl" sx="-1" tilt="${rear_arm_tilt}" yc="${-arm_y}" />
+            <xacro:lug_arm_belt name="br" sx="-1" tilt="${rear_arm_tilt}" yc="${arm_y}" />
+        </plugin>
+      </xacro:if>
+      <xacro:unless value="${sim_wheels}">
+        <!-- Drive: Twist (linear.x, angular.z). The sim node pro_sim_cmd_vel.py relays
+             /cmd_vel here with the driver's 0.3 s timeout. -->
+        <plugin filename="gz-sim-tracked-vehicle-system" name="gz::sim::systems::TrackedVehicle">
+            <left_track><link>left_track_link</link></left_track>
+            <left_track><link>fl_flipper_link</link></left_track>
+            <left_track><link>bl_flipper_link</link></left_track>
+            <right_track><link>right_track_link</link></right_track>
+            <right_track><link>fr_flipper_link</link></right_track>
+            <right_track><link>br_flipper_link</link></right_track>
+            <!-- Effective separation, not the 0.22 m between track centres: skid makes the
+                 body turn slower than ideal tracks would. With efficiency 1 the system
+                 uses one value for both the command and the odometry, so measured in sim
+                 (spin in place) both match ground truth. The ROS1 tracked constants give a
+                 similar 0.364 m (0.273 m / 0.75 traction). -->
+            <tracks_separation>${sim_track_separation}</tracks_separation>
+            <tracks_height>${2 * track_radius}</tracks_height>
+            <steering_efficiency>1.0</steering_efficiency>
+            <topic>/rover_pro/tracks/cmd_vel</topic>
+            <odom_topic>/odometry/wheels</odom_topic>
+            <tf_topic>/tf_gazebo</tf_topic>
+            <frame_id>odom</frame_id>
+            <child_frame_id>base_link</child_frame_id>
+            <odom_publish_frequency>30</odom_publish_frequency>
+            <linear_velocity>
+                <min_velocity>-2.5</min_velocity>
+                <max_velocity>2.5</max_velocity>
+                <min_acceleration>-2.0</min_acceleration>
+                <max_acceleration>2.0</max_acceleration>
+            </linear_velocity>
+        </plugin>
+        <xacro:macro name="track_controller" params="link">
+            <plugin filename="gz-sim-track-controller-system" name="gz::sim::systems::TrackController">
+                <link>${link}</link>
+                <min_velocity>-2.5</min_velocity>
+                <max_velocity>2.5</max_velocity>
+            </plugin>
+        </xacro:macro>
+        <xacro:track_controller link="left_track_link" />
+        <xacro:track_controller link="right_track_link" />
+        <xacro:track_controller link="fl_flipper_link" />
+        <xacro:track_controller link="fr_flipper_link" />
+        <xacro:track_controller link="bl_flipper_link" />
+        <xacro:track_controller link="br_flipper_link" />
+      </xacro:unless>
+
+        <!-- Flipper: joint velocity in rad/s, from pro_sim_cmd_vel.py (effort -> speed) -->
+        <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+            <joint_name>fr_flipper_to_chassis</joint_name>
+            <topic>/rover_pro/flipper/cmd_vel</topic>
+            <initial_velocity>0.0</initial_velocity>
+        </plugin>
+        <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+            <joint_name>fl_flipper_to_chassis</joint_name>
+            <topic>/rover_pro/flipper/cmd_vel</topic>
+            <initial_velocity>0.0</initial_velocity>
+        </plugin>
+
+        <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+            <topic>/joint_states</topic>
+            <xacro:if value="${sim_wheels}">
+                <!-- all joints (flippers + rollers, so TF has every roller link) -->
+                <update_rate>100</update_rate>
+            </xacro:if>
+            <xacro:unless value="${sim_wheels}">
+                <joint_name>fl_flipper_to_chassis</joint_name>
+                <joint_name>fr_flipper_to_chassis</joint_name>
+            </xacro:unless>
+        </plugin>
+    </gazebo>
 
 </robot>
