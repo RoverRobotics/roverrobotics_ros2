@@ -24,6 +24,15 @@
   <depend>diagnostic_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
+  <!-- run time: the robot launch files (robot model, joint states) and the PS4/PS5 teleop -->
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>joint_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>joy_linux</exec_depend>
+  <exec_depend>roverrobotics_input_manager</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <!-- Navigation2, SLAM Toolbox, robot_localization and the sensor drivers are optional and installed
+       separately (see the README); they are not listed here so a plain robot install stays small. -->
 
 
   <test_depend>ament_cmake_gtest</test_depend>
