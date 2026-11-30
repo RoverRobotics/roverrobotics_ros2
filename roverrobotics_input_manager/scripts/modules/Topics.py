@@ -137,6 +137,8 @@ class TwistTopic:
         if stepped < 0:
             return 0.0, False
         if ceiling is not None and throttle_input > 0 and stepped > ceiling + 1e-9:
+            if coef < ceiling - 1e-9:
+                return ceiling, False    # a partial step lands exactly on the ceiling
             return coef, True        # already as fast as the ceiling allows
         return stepped, False
 
