@@ -66,14 +66,16 @@ def generate_launch_description():
         package="ros_gz_bridge",
         executable="parameter_bridge",
         arguments=[
-            "/cmd_vel@geometry_msgs/msg/Twist@ignition.msgs.Twist",
-            "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
-            "/odometry/wheels@nav_msgs/msg/Odometry@ignition.msgs.Odometry",
-            "/tf@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V",
+            "/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist",
+            "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
+            "/odometry/wheels@nav_msgs/msg/Odometry@gz.msgs.Odometry",
+            # DiffDrive publishes odom -> base_link on gz /tf_gazebo; remapped to /tf below
+            "/tf_gazebo@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V",
             '/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
             '/scan@sensor_msgs/msg/LaserScan@gz.msgs.LaserScan',
             '/imu/data@sensor_msgs/msg/Imu@gz.msgs.IMU',
         ],
+        remappings=[('/tf_gazebo', '/tf')],
     )
 
     # Robot state publisher

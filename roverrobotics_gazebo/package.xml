@@ -3,7 +3,7 @@
 <package format="3">
   <name>roverrobotics_gazebo</name>
   <version>1.1.0</version>
-  <description>Rover Ignition Gazebo Simulation Package</description>
+  <description>Rover Gazebo (gz-sim) Simulation Package</description>
   <maintainer email="shashank@roverrobotics.com">Shashank Sharma</maintainer>
   <license>Apache-2.0</license>
 
@@ -11,6 +11,9 @@
   <author email="shashank@roverrobotics.com">Shashank Sharma</author>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>gz_sim_vendor</depend>
+  <depend>gz_plugin_vendor</depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
@@ -20,8 +23,17 @@
   <exec_depend>xacro</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>roverrobotics_description</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <depend>gz_transport_vendor</depend>
+  <exec_depend>gz_msgs_vendor</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
+    <gazebo_ros gazebo_model_path="${prefix}/models" plugin_path="${prefix}/lib"/>
   </export>
 </package>

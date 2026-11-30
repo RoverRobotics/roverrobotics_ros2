@@ -1,0 +1,5 @@
+# World generator (not needed to run the worlds). Tested versions; others may change the PNG/OBJ bytes,
+# which check.py reports. Ubuntu 24.04: python3-numpy python3-opencv python3-pil fonts-dejavu-core
+numpy==1.26.4
+opencv-python==4.6.0      # needs cv2.aruco (DICT_4X4_50, DICT_APRILTAG_36h11)
+Pillow==10.2.0            # logo sign text, DejaVu Sans Bold from /usr/share/fonts/truetype/dejavu
