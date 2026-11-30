@@ -229,8 +229,8 @@ The teleop launch files use ``ps5_controller.launch.py`` by default. To use a PS
 | --- | --- |
 | Left stick, vertical | Forward and reverse speed |
 | Right stick, horizontal | Turn rate |
-| D-pad up / down | Raise / lower the linear speed scale |
-| D-pad left / right | Raise / lower the turn speed scale |
+| D-pad up / down | Raise / lower the linear speed scale, up to the robot's speed limit |
+| D-pad left / right | Raise / lower the turn speed scale, up to the robot's turn limit |
 | **Cross (✕)** | **Software emergency stop.** Latches the robot stopped until reset. |
 | **Circle (○)** | **Reset the emergency stop.** The robot resumes on the next stick input. |
 
@@ -248,7 +248,7 @@ The controller's light bar and rumble report what the robot is doing, so you can
 | **Magenta, fast blink** | A motor controller is not answering, or the driver has died | Go and look at the robot; see ``/diagnostics`` |
 | **Magenta, slow blink** | The robot software is not running at all | The light is frozen at its last state; restart the service |
 | Dim magenta, steady | Waiting for the driver at start-up | Normal for a few seconds after boot |
-| **Cyan, 1 Hz / 3 Hz** | Robot battery low (25%) / critical (10%) | Charge the robot |
+| **Cyan, 1 Hz / 3 Hz** | Robot battery low (25%) / critical (10%), read with the motors at rest | Charge the robot |
 | **Yellow, five flashes a minute** | The **controller's own** battery is below 20% | Charge the controller before it drops the link |
 | Blue | Autonomy has the wheels | — |
 
@@ -259,10 +259,12 @@ Rumble carries the same information for when the controller is not in view:
 | One long buzz | Emergency stop engaged, or the robot stopped itself when the link dropped |
 | Three firm taps | A motor controller is not answering, or the driver has died |
 | One short tap | Speed scale changed with the D-pad |
-| Two light taps | The command was clipped by the speed limit |
+| Two light taps | A D-pad press was refused because the speed is already at its limit, or a command was clipped by the limit |
 | Soft tap every 2 s | The controller link is degrading; you are near the edge of range |
 | Heartbeat, slow then doubled | Robot battery low, then critical |
 | Five buzzes a minute, left side | The controller's own battery is low |
+
+The robot battery level is worked out from the pack voltage, which dips while the motors pull hard and rises while they brake. The controller therefore reads the level only once the sticks have been still for 3 s, and keeps the last reading while you drive, so driving no longer sets off the critical warning on a battery that is only low. A battery that really drops shows it at the next pause. Commands from navigation do not count as driving here, so during autonomy the level is read as it comes.
 
 On a PS5 controller the triggers also stiffen into a wall you cannot pull through while the robot is stopped by an emergency stop or a fault. PS4 controllers have no adaptive triggers and simply ignore this.
 
@@ -632,7 +634,7 @@ joy_manager:
 
 ``topics.yaml`` sets a fleet-wide ``max_lin_speed`` of 2.5 m/s and ``max_ang_speed`` of 5.0 rad/s under ``throttle``, which applies to every robot that does not define its own ``joy_manager`` block. A robot's own block overrides it.
 
-``max_lin_speed`` and ``max_ang_speed`` cap the published command, not the D-pad multiplier: pressing past the cap still raises the multiplier, so partial stick moves faster until the D-pad is pressed back down. ``max_teleop.launch.py`` reads the same config file as ``max.launch.py``; if you switch ``max.launch.py`` to ``max_130_config.yaml``, switch ``max_teleop.launch.py`` too.
+``max_lin_speed`` and ``max_ang_speed`` also stop the D-pad: a press that would take full stick past the cap sets the multiplier so that full stick lands exactly on it, and a press made at the cap is refused with two taps on the controller. Full stick therefore always reaches the cap and never goes past it, however the D-pad was pressed before. ``max_teleop.launch.py`` reads the same config file as ``max.launch.py``; if you switch ``max.launch.py`` to ``max_130_config.yaml``, switch ``max_teleop.launch.py`` too.
 
 ### `rover_<robot_type>/battery_status` (`sensor_msgs/BatteryState`)
 
@@ -1056,7 +1058,7 @@ We also recommend these ROS2 tutorial playlists from [Articulated Robotics](http
 
 ## Release Notes — October 2026
 
-This release follows the September release. It reports the robot's state on the controller's light bar and rumble, publishes why the robot will or will not move on ``/diagnostics``, stops the robot when the controller goes out of range, fixes a driver freeze on ROS 2 Jazzy, corrects the battery current reading, moves the controller emergency stop to Cross, verifies the MAX 130 drive update on ROS 2 Jazzy, adds GPS to the jazzy branch and adds a beginner guide to this README. Every change listed here was tested on hardware before release.
+This release follows the September release. It reports the robot's state on the controller's light bar and rumble, publishes why the robot will or will not move on ``/diagnostics``, stops the robot when the controller goes out of range, fixes a driver freeze on ROS 2 Jazzy, corrects the battery current reading, moves the controller emergency stop to Cross, verifies the MAX 130 drive update on ROS 2 Jazzy, adds GPS to the jazzy branch and adds a beginner guide to this README. It also stops the controller's D-pad at the speed limit and keeps load sag from setting off the battery warning. Every change listed here was tested on hardware before release.
 
 ### Highlights
 
@@ -1073,6 +1075,8 @@ This release follows the September release. It reports the robot's state on the 
 - **An engaged emergency stop now holds the wheels** instead of letting them turn freely once they have stopped.
 - **The driver no longer shuts down at startup** when the motor controllers have not sent their first data yet.
 - **Beginner guide** for installing, driving and changing a setting without prior ROS knowledge.
+- **The D-pad stops at the speed limit.** A press past the limit is refused with two taps, and full stick always reaches the limit exactly.
+- **Driving no longer sets off the battery warning.** The controller reads the robot battery with the motors at rest, so load sag on a battery that is only low no longer looks critical.
 
 ### Bug fixes
 
@@ -1089,6 +1093,9 @@ This release follows the September release. It reports the robot's state on the 
 - **Fixed the out-of-range stop re-arming itself.** Driving resumed once the sticks read centred, but after a controller powers off and on, the joystick driver reports a stick that is still held as centred until it next moves. A controller held forward through a dropout therefore satisfied the check, and the robot would take the full command the moment the stick twitched. Re-arming now requires a deliberate press of the reset button.
 - **Fixed a crash on a short joystick message.** A ``/joy`` message with fewer axes or buttons than the controller mapping expects killed the input manager, which also stops the out-of-range protection. Out-of-range entries now hold their last value and warn once.
 - **Fixed the driver freezing on ROS 2 Jazzy.** Jazzy's multi-threaded executor can permanently stop running a callback group ([ros2/rclcpp#3240](https://github.com/ros2/rclcpp/issues/3240)); the driver then stays alive but publishes nothing and ignores ``/cmd_vel``. It happened within a minute on every start under ``rmw_zenoh``, and is rarer with Fast DDS. The driver now uses the single-threaded executor. All its callbacks were already in one callback group, which runs them one at a time, so nothing ran in parallel before either and the robot drives the same.
+- **Fixed the D-pad raising the speed past its limit.** ``max_lin_speed`` and ``max_ang_speed`` capped the published command but not the D-pad multiplier, so once the robot was at its limit each further press raised the multiplier with nothing to show for it, and the operator then had to press down several times before the robot slowed. A press that would go past the limit is now refused with two taps on the controller. A clipped turn command now reports itself too; only a clipped speed command did.
+- **Fixed full stick getting stuck below the speed limit.** The D-pad moves the multiplier in fixed steps and stops at zero, so pressing it all the way down and back up put the multiplier on a different set of steps, and the step that would have reached the limit then overshot it and was refused. On a MITI limited to 1.5 m/s, full stick stayed at 1.25 m/s. A press that would overshoot now lands exactly on the limit, and only a press made at the limit is refused.
+- **Fixed driving setting off the critical battery warning.** The robot battery level comes from the pack voltage, which dips under load, so on a battery just under the 25% warning, driving read below 10% and the controller switched to the critical buzz every 10 s, then back once the robot stopped. Braking does the opposite and can briefly hide a low battery. The controller now reads the level only after the sticks have been still for 3 s and holds the last reading while driving.
 
 ### Improvements
 
@@ -1121,6 +1128,8 @@ Validated on two MITI robots with the same sensor and cabling. The cause is in t
 - **New topic ``/diagnostics``.** Published at 5 Hz by the driver. If you already run a diagnostics aggregator, the driver's status appears under ``roverrobotics_driver: drivetrain``.
 - **The controller light bar and rumble need write access to the controller,** granted by the install scripts' udev rules to the ``plugdev`` group. On a robot set up before this release, re-run ``setup_rover.sh`` or the feature stays off with one line in the log.
 - **``power_supply_status`` is UNKNOWN on the CAN robots,** instead of FULL, DISCHARGING or NOT_CHARGING derived from one motor's current. Monitoring that keyed on those values should use ``percentage`` and ``voltage``.
+- **The D-pad stops at the speed limit.** Every robot has a limit, from its own ``joy_manager`` block or from ``topics.yaml``. Pressing D-pad up at the limit now only gives two taps, and partial stick can no longer be made faster by pressing past it.
+- **The battery warning on the controller lags while driving.** The level is held from the last time the robot rested for 3 s, so a battery that drops during a long continuous drive shows it at the next pause rather than immediately.
 
 ### Known issues
 
@@ -1143,6 +1152,8 @@ A dated record of the work in this release, for reference.
 | 2026-10-09 | Steadied the IMU's timing: ``data_query_frequency`` 100 to 40 and ``uart_timeout`` 0.1 to 0.03 in ``accessories.yaml``, so the read loop has time to absorb a slow reading instead of falling permanently behind. | Two MITI robots, measured by differencing the timestamps the IMU itself puts on each message, cross-checked against arrival times. Before: 49.4 messages per second, worst gap 720 ms, 279 gaps over 100 ms in 150 s. After: 38.8 per second, worst gap 96 ms, no gap over 100 ms across 11,636 messages, no failed reads and no restarts; the second robot agreed to within 0.1 ms on every percentile. Intermediate settings were measured too: leaving the timeout at 0.1 and only lowering the rate halved the worst gap to 240 ms, so the timeout is the dominant term; and 50 with a 0.02 timeout broke the sensor outright at 6.3 per second with gaps over 8 s. |
 | 2026-10-14 | Added the controller light bar and rumble: driving and idle, both emergency stops, the out-of-range stop, a dead driver, both batteries and a stack that is no longer running, with a matching set of taps and buzzes. Hardened the out-of-range stop to require the reset button rather than centred sticks, after measuring that a held stick reads as centred once the controller has power-cycled. Guarded the controller mapping against a short ``/joy`` message, which used to kill the input manager and with it the out-of-range protection. | MITI on a jack, Orin Nano, ROS 2 Jazzy, PS4 controller over Bluetooth: every state seen or felt on the pad. Held stick through a controller power-cycle reported ``+0.00`` for 4.7 and 7.0 s in two runs before jumping back to ``+0.97``; after the change the robot stayed stopped for 16 s until the reset button was pressed, with no command published in between. Link quality measured while walking out of range: 50 to 175 ms report gaps for about 30 s before the link dropped |
 | 2026-10-15 | Published why the robot will or will not move on ``/diagnostics``, including the age of every motor controller's last report and a single field naming what is blocking motion. Removed the stop-gap ``/robot_health`` topic it replaced. Coalesced the joystick driver's output to 50 Hz. Added the controller's own battery to the light bar, read from the kernel's power-supply entry. | MITI on a jack, Orin Nano, ROS 2 Jazzy: one motor controller unplugged, ``level`` ERROR with ``motion_blocked_by=stale_vesc`` in the same second as the driver's own decision, the controller magenta until it was reconnected, then OK again; the per-motor ages showed two controllers silent (372 and 376 ms) where the summary named one. ``/robot_status`` unchanged at 33 values. ``/joy`` 311 to 34 Hz and the input manager 72% to 32% of a processor core. Controller battery warning fired on its own at 15%. Adaptive triggers confirmed on a DualSense; the emergency stop reset was re-tested and does not re-apply a stored command |
+| 2026-10-19 | Stopped the D-pad at the speed limit: a press that would raise the multiplier past ``max_lin_speed`` or ``max_ang_speed`` is refused, with two taps on the controller, and a clipped turn command now reports itself as a clipped speed command did. | MITI on an Orin Nano, ROS 2 Jazzy, limits 1.5 m/s and 2.5 rad/s, driven on 2026-10-20: full stick reached 1.5 m/s and 2.5 rad/s, a D-pad up press at the limit was refused with two taps, 0 driver restarts |
+| 2026-10-23 | Made a D-pad press that would overshoot the speed limit land on it instead of being refused, after full stick was found stuck at 1.25 m/s on a robot limited to 1.5 m/s. Made the controller read the robot battery level only with the motors at rest, after driving set off the critical battery buzz on a battery just under the low warning. | MITI on a jack, AGX Thor, ROS 2 Jazzy with rmw_zenoh, PS5 controller over Bluetooth, limits 1.5 m/s and 2.5 rad/s. D-pad: before, full stick peaked at 1.25 m/s in four of four pushes after the D-pad had been pressed to zero and back; after, with the D-pad pressed down six times and then up until refused, full stick gave 1.50 m/s in three of three pushes and full turn 2.50 rad/s in three of three, with no command mixing speed and turn. Battery, pack at 36.0 V (24.7%): before, the critical buzz every 10 s while driving; after, only the low buzz every 30 s. Both changes also checked against a simulated press sequence and clock. The input manager is the same Python on Humble but has not been run on a Humble robot |
 
 ---
 
@@ -1262,7 +1273,7 @@ These changes are opt-in and enabled only in ``max_130_config.yaml``; the MAX 15
 - Feedforward is calibrated for the MITI and the MAX 130 only. Other robots use the PID alone until calibrated.
 - The MAX 130 values were measured without payload. With a heavy payload, check the feedforward and the stop distance.
 - On the MAX 130, a hard turn while driving at 2.2 m/s or faster can still draw 40 to 50 A for a moment as the inner wheels are braked through zero. The controller limits keep the robot below that speed from the pad.
-- The controller's D-pad multiplier is not capped: pressing past ``max_lin_speed`` or ``max_ang_speed`` makes partial stick faster until the D-pad is pressed back down.
+- The controller's D-pad multiplier is not capped: pressing past ``max_lin_speed`` or ``max_ang_speed`` makes partial stick faster until the D-pad is pressed back down. Fixed in October 2026: the D-pad now stops at the cap.
 
 ### Development timeline
 
