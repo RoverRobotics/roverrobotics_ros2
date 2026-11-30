@@ -1010,6 +1010,12 @@ Here is an example that places a RPLidar S2 relative to the ``base_link`` instea
 ## Navigation2 and Slam Toolbox
 We have provided launch files and configs for Navigation2 and Slam Toolbox. They are available in the ``roverrobotics_driver`` package.
 
+They are optional, so ``rosdep install`` does not install them. Install them once before using these launch files:
+```bash
+sudo apt install ros-$ROS_DISTRO-navigation2 ros-$ROS_DISTRO-nav2-bringup ros-$ROS_DISTRO-slam-toolbox ros-$ROS_DISTRO-robot-localization
+```
+Without them, ``navigation_launch.py`` stops with ``No module named 'nav2_common'``.
+
 They can be launched with the following launch commands:
 ```
 ros2 launch roverrobotics_driver slam_launch.py
