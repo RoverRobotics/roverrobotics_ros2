@@ -1465,8 +1465,13 @@ void RobotDriver::declare_fw_param(int id, long value, long lo, long hi, bool re
   rcl_interfaces::msg::ParameterDescriptor d;
   const long first = pro_fw_param_first_layout(id);
   /* the default of every layout that has the id, where they differ */
-  std::string defaults = std::to_string(spec.def) + " (20008-cl)";
-  if (id < PRO_FW_PARAM_COUNT_0120 && PRO_FW_PARAMS_0120[id].def != spec.def) {
+  std::string defaults = std::to_string(spec.def) + " (20009)";
+  if (id < PRO_FW_PARAM_COUNT_012E && PRO_FW_PARAMS_012E[id].def != spec.def) {
+    defaults += ", " + std::to_string(PRO_FW_PARAMS_012E[id].def) + " (20008-cl)";
+  }
+  if (id < PRO_FW_PARAM_COUNT_0120 &&
+      PRO_FW_PARAMS_0120[id].def !=
+          (id < PRO_FW_PARAM_COUNT_012E ? PRO_FW_PARAMS_012E[id].def : spec.def)) {
     defaults += ", " + std::to_string(PRO_FW_PARAMS_0120[id].def) + " (20007)";
   }
   if (id < PRO_FW_PARAM_COUNT_0117 &&
@@ -1521,15 +1526,18 @@ std::string RobotDriver::fw_profile_text(const rclcpp::ParameterValue &v) {
  */
 void RobotDriver::setup_fw_layout_params(
     const std::map<std::string, rclcpp::ParameterValue> &given,
-    const std::array<long, PRO_FW_PARAM_COUNT> &default_012e) {
+    const std::array<long, PRO_FW_PARAM_COUNT> &default_012e,
+    const std::array<long, PRO_FW_PARAM_COUNT> &default_0130) {
   ProProtocolObject *pro = pro_robot();
   if (!pro) return;
   std::map<long, std::array<long, PRO_FW_PARAM_COUNT>> layouts;
   for (long l : {static_cast<long>(PRO_FW_PARAM_LAYOUT), static_cast<long>(PRO_FW_PARAM_LAYOUT_0120),
-                 static_cast<long>(PRO_FW_PARAM_LAYOUT_012E)}) {
+                 static_cast<long>(PRO_FW_PARAM_LAYOUT_012E),
+                 static_cast<long>(PRO_FW_PARAM_LAYOUT_0130)}) {
     layouts[l].fill(-1);
   }
   layouts[PRO_FW_PARAM_LAYOUT_012E] = default_012e;
+  layouts[PRO_FW_PARAM_LAYOUT_0130] = default_0130;
   const std::string prefix = "fw_layout_";
   for (const auto &entry : given) {
     const std::string &key = entry.first;
@@ -1543,8 +1551,9 @@ void RobotDriver::setup_fw_layout_params(
     const int count = pro_fw_param_count(layout);
     if (dot == std::string::npos || hex.size() != 4 || *end != '\0' || count == 0) {
       RCLCPP_ERROR(get_logger(), "%s ignored: use fw_layout_0117 (FW 20004..20006), "
-                                 "fw_layout_0120 (FW 20007) or fw_layout_012e (FW 20008-cl) "
-                                 "followed by .<fw parameter name>", key.c_str());
+                                 "fw_layout_0120 (FW 20007), fw_layout_012e (FW 20008-cl) or "
+                                 "fw_layout_0130 (FW 20009) followed by .<fw parameter name>",
+                   key.c_str());
       continue;
     }
     const std::string pname = key.substr(dot + 1);
@@ -1650,17 +1659,23 @@ void RobotDriver::setup_pro_fw_params() {
   std::array<long, PRO_FW_PARAM_COUNT> targets{};
   const auto &given = get_node_parameters_interface()->get_parameter_overrides();
   /* a fw.* left out of the YAML means each firmware's own default: the 20007
-   * one (as before) everywhere, and the 20008-cl one on a 0x012E board where
-   * it differs (KP 250) */
+   * one (as before) everywhere, the 20008-cl one on a 0x012E board where it
+   * differs (KP 250), and the 20009 one on a 0x0130 board where that differs
+   * from 20008-cl (TACH_FAULT_U 400). A 0x0130 board gets the 0x012E
+   * replacements first, then its own. */
   std::array<long, PRO_FW_PARAM_COUNT> default_012e{};
+  std::array<long, PRO_FW_PARAM_COUNT> default_0130{};
   default_012e.fill(-1);
+  default_0130.fill(-1);
   for (int id = 0; id < PRO_FW_PARAM_COUNT; id++) {
     const ProFwParamSpec &spec = PRO_FW_PARAMS[id];
     const std::string name = pro_fw_param_ros_name(id);
     long lo = 0, hi = 0;
     pro_fw_param_range(id, lo, hi);
-    const long def = id < PRO_FW_PARAM_COUNT_0120 ? PRO_FW_PARAMS_0120[id].def : spec.def;
-    if (!given.count(name) && def != spec.def) default_012e[id] = spec.def;
+    const long def012e = id < PRO_FW_PARAM_COUNT_012E ? PRO_FW_PARAMS_012E[id].def : spec.def;
+    const long def = id < PRO_FW_PARAM_COUNT_0120 ? PRO_FW_PARAMS_0120[id].def : def012e;
+    if (!given.count(name) && def != def012e) default_012e[id] = def012e;
+    if (!given.count(name) && def012e != spec.def) default_0130[id] = spec.def;
     long value = def;
     try {
       declare_fw_param(id, def, lo, hi, false);
@@ -1705,11 +1720,12 @@ void RobotDriver::setup_pro_fw_params() {
     targets[id] = (spec.protection && !allow_firmware_protection_params_) ? -1 : value;
   }
   pro->set_fw_param_targets(targets);
-  setup_fw_layout_params(given, default_012e);
+  setup_fw_layout_params(given, default_012e, default_0130);
   {
     rcl_interfaces::msg::ParameterDescriptor d;
     d.description =
-        "FW 20008-cl (layout 0x012E) only. configured = fw.* with the fw_layout_012e.* "
+        "FW 20008-cl / 20009 (layout 0x012E / 0x0130) only. configured = fw.* with the "
+        "fw_layout_012e.* (and on 20009 fw_layout_0130.*) "
         "replacements. 20007 = what a FW 20007 board gets (fw.* with fw_layout_0120.*, so "
         "KP 150 and its meas_alpha) with est_edges, ks_run_*, v_break, ka, kv_hi, kp_lo and "
         "cl_flags at 0: the 20007 controller on the same flash, for A/B runs. A live set "
@@ -2365,7 +2381,11 @@ void RobotDriver::board_tick(ProProtocolObject *pro) {
     if (b.param_status >= 0 && (b.param_status & ProBoardInfo::PS_MIGRATED) &&
         !param_migrated_logged_) {
       param_migrated_logged_ = true;
-      if (b.layout == PRO_FW_PARAM_LAYOUT_012E) {
+      if (b.layout == PRO_FW_PARAM_LAYOUT_0130) {
+        RCLCPP_INFO(get_logger(), "the board converted a stored older parameter table to "
+                                  "0x0130 (FW 20009, reg 104 MIGRATED); new ids hold their "
+                                  "defaults until saved (a stored 0x012E table keeps its KP)");
+      } else if (b.layout == PRO_FW_PARAM_LAYOUT_012E) {
         RCLCPP_INFO(get_logger(), "the board converted a stored 0x0117 or 0x0120 parameter "
                                   "table (FW 20004..20007) to 0x012E (reg 104 MIGRATED); ids "
                                   "32..45 hold their defaults and a stored KP 150 became 250 "
@@ -2505,7 +2525,7 @@ void RobotDriver::publish_controller_state() {
   const bool est = clp && b.est_used >= 0 && b.est_used != 0x8000;
   msg.data.push_back(est ? f(b.est_used & 0xFF) : nan);
   msg.data.push_back(est ? f((b.est_used >> 8) & 0xFF) : nan);
-  msg.data.push_back(clp && b.layout == PRO_FW_PARAM_LAYOUT_012E
+  msg.data.push_back(clp && pro_fw_layout_has_cl(b.layout)
                          ? f(static_cast<int>(b.fw_profile)) : nan);
   controller_state_publisher_->publish(msg);
 }
@@ -2572,7 +2592,10 @@ void RobotDriver::publish_controller_diagnostics() {
   status.level = level;
   if (problems.empty()) {
     status.message = std::string("ready, ") + pro_control_mode_name(b.mode_active);
-    if (migrated && b.layout == PRO_FW_PARAM_LAYOUT_012E) {
+    if (migrated && b.layout == PRO_FW_PARAM_LAYOUT_0130) {
+      status.message += "; settings migrated from an older table (new ids at their defaults; "
+                        "~/save_firmware_params stores layout 0x0130)";
+    } else if (migrated && b.layout == PRO_FW_PARAM_LAYOUT_012E) {
       status.message += "; settings migrated from a FW 20004..20007 table (ids 32..45 at "
                         "their defaults, a stored KP 150 as 250; ~/save_firmware_params "
                         "stores layout 0x012E)";
@@ -2580,8 +2603,8 @@ void RobotDriver::publish_controller_diagnostics() {
       status.message += "; settings migrated from a FW 20004..20006 table (ids 23..31 at "
                         "their defaults; ~/save_firmware_params stores layout 0x0120)";
     }
-    if (b.layout == PRO_FW_PARAM_LAYOUT_012E && b.fw_profile == PRO_FW_PROFILE_20007) {
-      status.message += "; fw_profile 20007: the 20008-cl features are off";
+    if (pro_fw_layout_has_cl(b.layout) && b.fw_profile == PRO_FW_PROFILE_20007) {
+      status.message += "; fw_profile 20007: the 20008-cl / 20009 features are off";
     }
   } else {
     for (const auto &p : problems) {
@@ -2630,12 +2653,15 @@ void RobotDriver::publish_controller_diagnostics() {
   const bool clp = b.caps2 > 0 && (b.caps2 & ProBoardInfo::CAP2_CL_PRECISION);
   v.push_back(kv("cl_precision", b.caps2 < 0 ? "" : clp ? "true" : "false"));
   v.push_back(kv("firmware_param_family", pro_fw_layout_firmware(b.layout)));
-  v.push_back(kv("fw_profile", b.layout == PRO_FW_PARAM_LAYOUT_012E
+  v.push_back(kv("fw_profile", pro_fw_layout_has_cl(b.layout)
                                    ? pro_fw_profile_name(b.fw_profile) : "configured"));
   for (int i = 0; i < 2; i++) {
     const bool est = clp && b.link_up && b.est_used >= 0 && b.est_used != 0x8000;
     v.push_back(kv(std::string("est_intervals_") + side[i],
                    est ? std::to_string((b.est_used >> (8 * i)) & 0xFF) : ""));
+    /* FW 20009 3d: readings held by the speed plausibility check since boot (wraps at 32) */
+    if (b.est_rejects[i] >= 0)
+      v.push_back(kv(std::string("speed_plausibility_rejects_") + side[i], std::to_string(b.est_rejects[i])));
   }
   char buf[64];
   std::snprintf(buf, sizeof(buf), "%.2f", b.max_loop_ticks * PRO_LOOP_TICK_MS);
@@ -2832,6 +2858,9 @@ void RobotDriver::setup_pro_diagnostics() {
       declare_number_("diag_flipper_pot_disagree_deg", c.flipper_pot_disagree_deg);
   c.clock_jump_s = declare_number_("diag_clock_jump_s", c.clock_jump_s);
   c.clock_jump_hold_s = declare_number_("diag_clock_jump_hold_s", c.clock_jump_hold_s);
+  c.fw9_diro_warn_hz = declare_number_("diag_fw9_diro_warn_hz", c.fw9_diro_warn_hz);
+  c.fw9_i2c2_clears_warn_per_min =
+      declare_number_("diag_fw9_i2c2_clears_warn_per_min", c.fw9_i2c2_clears_warn_per_min);
   c.pad_battery_warn_pct = static_cast<int>(
       declare_number_("teleop_pad_battery_warn_pct", c.pad_battery_warn_pct));
   for (const auto &line : c.validate()) RCLCPP_WARN(get_logger(), "%s", line.c_str());

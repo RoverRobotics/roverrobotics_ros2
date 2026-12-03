@@ -147,8 +147,8 @@ roverrobotics_driver:
       kv_r: 0.0
 
     # Firmware parameters (FW 20004..20006: reg 102 layout 0x0117, ids 0..22; FW 20007:
-    # layout 0x0120, ids 0..31; FW 20008-cl: layout 0x012E, ids 0..45; any other layout
-    # gets no writes). Integers in firmware units; ranges below are the firmware's
+    # layout 0x0120, ids 0..31; FW 20008-cl: layout 0x012E, ids 0..45; FW 20009: layout
+    # 0x0130, ids 0..47; any other layout gets no writes). Integers in firmware units; ranges below are the firmware's
     # (20004..20006 / 20007 / 20008-cl where they differ).
     # Every value here must be inside the range of every firmware it may meet: the
     # board's own bounds (regs 140..146) decide, and a value outside them is not written
@@ -161,7 +161,8 @@ roverrobotics_driver:
     # A board with another layout gets no writes (ERROR; open_loop still drives).
     # The values below are the FW 20007 defaults, which match the fleet measurements,
     # except meas_alpha (see fw_layout_*); ids 23..31 are only written to a 20007 or
-    # 20008-cl board, ids 32..45 only to a 20008-cl board.
+    # 20008-cl board, ids 32..45 only to a 20008-cl or 20009 board, ids 46..47 only to a
+    # 20009 board.
     fw:
       kp: 150            # 1e-4 duty/ERPM (0..10000); 20004..20007 default 150. 20008-cl: 250
                          # from fw_layout_012e (its default; the multi-edge estimate halves
@@ -192,7 +193,9 @@ roverrobotics_driver:
                          # 2817 = 50 bytes per m/s; see pro_bytes_per_mps
       tach_stale_ms: 250 # ms (50..1000)
       tach_fault_ms: 500 # ms (100..5000)
-      tach_fault_u: 150  # duty (20..1000)
+      tach_fault_u: 150  # duty (20..1000). FW 20009 gets 400 from fw_layout_0130: at 150
+                         # a wheel that sticks at low speed latched as a tach fault on the
+                         # ground; 20004..20008 keep 150
       flipper_min: 0     # duty, 0 = off (0..500)
       ol_ramp: 660       # FW 20007: duty/s open-loop drive ramp, 0 to full = 1000/rate s (100..2000);
                          # 660 = the measured 20006 ramp
@@ -219,7 +222,14 @@ roverrobotics_driver:
       kp_lo: 0           # 1e-4 duty/ERPM at v_sched and below (0..10000), 0 = kp everywhere
       v_sched: 0         # ERPM, kp_lo up to it, kp from 2 x v_sched (0..10000)
       cl_flags: 3        # bit 0 slew-aware integration, bit 1 start without P (0..3);
-                         # 0 = the 20007 integration and start
+                         # 0 = the 20007 integration and start. FW 20009 (0..255, all
+                         # new bits OFF until the bench decides): 2 stick-slip hold +
+                         # break-away kick, 3 DIRO one-edge glitch filter, 4 thermal
+                         # derate, 5 battery soft limit (bat_ilim_pct), 6 voltage-
+                         # compensated feedforward, 7 Timer4 100 Hz loop. A value above
+                         # 3 is refused by a 20008-cl board (its bounds), so use
+                         # fw_layout_0130.cl_flags for a 20009-only value
+      flip_ramp: 248     # FW 20009: duty/s open-loop flipper ramp (50..2000); 248 = before
       flipper_offset: -1 # FW 20006 only: degrees 0..359, -1 = leave the board's
                          # calibration (per chassis; the firmware writes flash at once)
     # Per-firmware replacements (start-up, read-only). On a board whose reg 102 layout
@@ -242,6 +252,11 @@ roverrobotics_driver:
       meas_alpha: 0      # FW 20008-cl: no filter on top of the multi-edge estimate
       kp: 250            # FW 20008-cl default (0..10000); a stored 20007 table with KP 150
                          # is migrated to 250 by the firmware, so nothing is written for it
+    # FW 20009 (layout 0x0130) gets the fw_layout_012e values first, then these.
+    fw_layout_0130:
+      tach_fault_u: 400  # FW 20009 default: a stuck wheel at low speed no longer latches
+                         # a tach fault (ground runs 2026-12-02)
+      # cl_flags: 15     # after the bench: 3 + stick-slip (4) + DIRO glitch filter (8)
     # FW 20008-cl only: "configured" = fw.* with fw_layout_012e.*; "20007" = what a 20007
     # board gets (fw.* with fw_layout_0120.*: kp 150, meas_alpha 800) with est_edges,
     # ks_run_*, v_break, ka, kv_hi, kp_lo and cl_flags at 0, i.e. the 20007 controller on
@@ -269,6 +284,8 @@ roverrobotics_driver:
       fan_t_start: 40        # deg C fan profile start, 50 % duty (25..50)
       fan_t_full: 50         # deg C fan profile 100 % duty, used as >= fan_t_start + 4 (30..70)
       fan_motion_min: 120    # fan duty while the tracks move and 5 s after, 240 = 100 %, 0 = off (0..240)
+      # FW 20009: battery soft limit, % of bat_oc_trip, used only with cl_flags bit 5 (50..95)
+      bat_ilim_pct: 80
     # ~/save_firmware_params (std_srvs/Trigger, armed 3x 244/A5, checks reg 138 and
     # DIRTY) is refused while this is false. Keep it false until the 20005 boot with a
     # saved table is verified on each board. ~/factory_reset_firmware_params (3x 245/5A)
