@@ -24,6 +24,9 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument('max_ang_speed', default_value='-1.0'))
     ld.add_action(DeclareLaunchArgument('start_lin_throttle', default_value='-1.0'))
     ld.add_action(DeclareLaunchArgument('start_ang_throttle', default_value='-1.0'))
+    ld.add_action(DeclareLaunchArgument('topics_file', default_value=str(topics_config)))
+    ld.add_action(DeclareLaunchArgument('flipper_min_effort', default_value='-1.0'))
+    ld.add_action(DeclareLaunchArgument('flipper_max_effort', default_value='-1.0'))
 
     node = Node(
         package='roverrobotics_input_manager',
@@ -31,13 +34,15 @@ def generate_launch_description():
         output='screen',
         parameters=[
                 {"controller": str(controller_config),
-                 "topics": str(topics_config),
+                 "topics": LaunchConfiguration('topics_file'),
                  "lin_increment": LaunchConfiguration('lin_increment'),
                  "ang_increment": LaunchConfiguration('ang_increment'),
                  "max_lin_speed": LaunchConfiguration('max_lin_speed'),
                  "max_ang_speed": LaunchConfiguration('max_ang_speed'),
                  "start_lin_throttle": LaunchConfiguration('start_lin_throttle'),
-                 "start_ang_throttle": LaunchConfiguration('start_ang_throttle')}],
+                 "start_ang_throttle": LaunchConfiguration('start_ang_throttle'),
+                 "flipper_min_effort": LaunchConfiguration('flipper_min_effort'),
+                 "flipper_max_effort": LaunchConfiguration('flipper_max_effort')}],
         respawn=True,
         respawn_delay=1
     )

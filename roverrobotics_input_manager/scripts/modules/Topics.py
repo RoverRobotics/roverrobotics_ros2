@@ -4,6 +4,7 @@ from rclpy.node import Node
 from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool
 from .Controller import Controller, Axis, Button
+from .Ps5Features import FLIPPER_MIN_TRAVEL
 
 
 class Topics:
@@ -53,6 +54,9 @@ class TwistTopic:
         self._last_message_was_halt = False
         self.clamped = False   # last publish hit a speed ceiling, either axis
         self.throttle_blocked = False   # a D-pad press was refused: already at the ceiling
+        self.lin_blocked = False        # the same, linear throttle only
+        self.lin_ceiling = None         # largest linear throttle coefficient allowed
+        self.last_flipper_effort = 0.0  # angular.y of the last publish
 
         # Use override if provided (> 0), otherwise fall back to topics.yaml
         self._lin_throttle_increment = ovr['lin_increment'] if ovr.get('lin_increment', -1.0) > 0 else params['throttle']['lin_increment']
@@ -63,6 +67,9 @@ class TwistTopic:
         self._ang_throttle_coef = ovr['start_ang_throttle'] if ovr.get('start_ang_throttle', -1.0) > 0 else 1.0
         self._max_lin_speed = ovr['max_lin_speed'] if ovr.get('max_lin_speed', -1.0) > 0 else params['throttle'].get('max_lin_speed', None)
         self._max_ang_speed = ovr['max_ang_speed'] if ovr.get('max_ang_speed', -1.0) > 0 else params['throttle'].get('max_ang_speed', None)
+        # Rover Pro flipper effort band on angular.y; 0 or less = pass the axis through
+        self._flipper_min_effort = float(ovr.get('flipper_min_effort', -1.0))
+        self._flipper_max_effort = float(ovr.get('flipper_max_effort', -1.0))
 
         try:
             self.publish_multiple_halts = params['publish_multiple_halt']
@@ -74,9 +81,10 @@ class TwistTopic:
     def publish(self, controller: Controller):
         msg = Twist()
         self.throttle_blocked = False
+        self.lin_blocked = False
         lin_throttle_input = self._convert_input(self.lin_throttle, controller)
-        self._set_lin_throttle(lin_throttle_input,
-                               self._ceiling_coef(self.x, controller, self._max_lin_speed))
+        self.lin_ceiling = self._ceiling_coef(self.x, controller, self._max_lin_speed)
+        self._set_lin_throttle(lin_throttle_input, self.lin_ceiling)
         ang_throttle_input = self._convert_input(self.ang_throttle, controller)
         self._set_ang_throttle(ang_throttle_input,
                                self._ceiling_coef(self.yaw, controller, self._max_ang_speed))
@@ -89,7 +97,8 @@ class TwistTopic:
         msg.linear.y = self._clamp(self._lin_throttle_coef * self._convert_input(self.y, controller), self._max_lin_speed)
         msg.linear.z = self._clamp(self._lin_throttle_coef * self._convert_input(self.z, controller), self._max_lin_speed)
         msg.angular.x = self._clamp(self._ang_throttle_coef * self._convert_input(self.roll, controller), self._max_ang_speed)
-        msg.angular.y = self._ang_throttle_coef * self._convert_input(self.pitch, controller)
+        msg.angular.y = self._flipper_effort(controller)
+        self.last_flipper_effort = msg.angular.y
         raw_z = self._ang_throttle_coef * self._convert_input(self.yaw, controller)
         msg.angular.z = self._clamp(raw_z, self._max_ang_speed)
         self.clamped = self.clamped or msg.angular.z != raw_z
@@ -114,6 +123,41 @@ class TwistTopic:
         else:
             self._node.get_logger().warn(f'Parameter "%s." should be numeric or None.' % str(param))
             return float(0)
+
+    def _flipper_effort(self, controller: Controller):
+        """angular.y drives the Rover Pro flipper as a raw effort around neutral.
+
+        It is independent of the D-pad angular throttle, so slowing turns does not
+        weaken the flipper. With flipper_min_effort and flipper_max_effort set, the
+        stick travel past its exclusion zone maps linearly onto [min, max], so the
+        first movement already clears the motor's stall band instead of stalling it.
+        Without them the axis value is passed through unchanged."""
+        value = self._convert_input(self.pitch, controller)
+        lo, hi = self._flipper_min_effort, self._flipper_max_effort
+        if value == 0.0 or lo <= 0.0 or hi < lo:
+            return value
+        if isinstance(self.pitch, list):
+            # analog triggers summed (e.g. R2 - L2): each already reads 0..1 past its rest
+            # position, so the magnitude is the travel; a light touch below 5 % is ignored
+            travel = min(1.0, abs(value))
+            if travel < FLIPPER_MIN_TRAVEL:
+                return 0.0
+            effort = lo + (hi - lo) * travel
+            return effort if value > 0.0 else -effort
+        if not isinstance(self.pitch, str):
+            return value
+        try:
+            axis = controller[self.pitch]
+            scale = abs(float(axis._scale))
+            edge = max(abs(e) for e in axis._exclusion) if axis._exclusion else 0.0
+        except (KeyError, AttributeError, TypeError, ValueError):
+            return value
+        if scale == 0.0 or edge >= 1.0:
+            return value
+        stick = min(1.0, abs(value) / scale)
+        travel = max(0.0, min(1.0, (stick - edge) / (1.0 - edge)))
+        effort = lo + (hi - lo) * travel
+        return effort if value > 0.0 else -effort
 
     @staticmethod
     def _clamp(value, max_speed):
@@ -147,6 +191,7 @@ class TwistTopic:
             self._lin_throttle_coef, refused = self._step_throttle(
                 self._lin_throttle_coef, throttle_input, self._lin_throttle_increment, ceiling)
             self.throttle_blocked = self.throttle_blocked or refused
+            self.lin_blocked = refused
         self._last_lin_throttle_input = throttle_input
 
     def _set_ang_throttle(self, throttle_input, ceiling=None):

@@ -1,0 +1,51 @@
+# Rover Pro teleop mapping: as topics.yaml, but the flipper (angular.y) is on the analog
+# triggers instead of the right stick's vertical axis. R2 gives +angular.y, L2 gives -angular.y;
+# pressing both cancels. Effort band: flipper_min_effort / flipper_max_effort in pro_config.yaml.
+joy_manager:
+  topic: /cmd_vel
+  type: Twist
+  publish_multiple_halt: false
+  throttle:
+    lin_increment: 0.25
+    lin_throttle_ctrl: DPAD_VERT
+    ang_increment: 0.25
+    ang_throttle_ctrl: DPAD_HORIZ
+    max_lin_speed: 2.5           # fleet backstop, m/s; a robot's own joy_manager block overrides
+    max_ang_speed: 5.0           # fleet backstop, rad/s
+  turbo: 0
+  data:
+    linear:
+      x: LEFT_JOY_VERT
+      y: 0
+      z: 0
+    angular:
+      x: 0
+      y: [LEFT_TRIGGER, RIGHT_TRIGGER]   # Rover Pro flipper: R2 one way, L2 the other
+      z: RIGHT_JOY_HORIZ
+soft_estop_trigger:
+  topic: /soft_estop/trigger
+  type: Bool
+  button: A
+soft_estop_reset:
+  topic: /soft_estop/reset
+  type: Bool
+  button: B
+# DualSense extras for the Pro, read by joy_manager as the defaults of its parameters
+# of the same names (override with --ros-args -p name:=value). The topic mapping
+# ignores this block; a topics file without it leaves them all off.
+ps5_features:
+  type: PadFeatures
+  ps5_flipper_feel: true         # trigger click where the flipper starts, buzz when it stalls
+  flipper_click_strength: 3      # 1-8
+  flipper_click_zone: -1         # click zone 3-8 in tenths of travel; -1 = from the effort band
+  flipper_stall_s: 1.0           # commanded, angle moved less than flipper_stall_deg for this long
+  flipper_stall_deg: 2.0
+  flipper_ramp_duty_s: 248.0     # board flipper duty ramp (FW 20006/20007); the stall clock follows it
+  flipper_start_effort: 26.0     # effort the ramped duty must pass before the flipper can move (bench)
+  ps5_speed_leds: true           # player LEDs = linear throttle level, 5 lit at the ceiling
+  speed_leds_flash: true         # LEDs blink off once when a D-pad step is refused
+  ps5_drop_stop: true            # dropped pad: soft e-stop
+  drop_freefall_g: 0.3           # free fall: |a| below this ...
+  drop_freefall_s: 0.12          # ... for this long
+  drop_impact_g: 4.5             # impact: |a| at or above this ...
+  drop_calm_g: 2.0               # ... with |a| at most this in the 0.5 s before
