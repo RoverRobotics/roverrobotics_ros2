@@ -874,6 +874,12 @@ class RoverRobotics::ProProtocolObject
    * from the board's SP_SCALE readback, so the board tracks the command and
    * SP_SCALE sets the range. Open loop and host_closed_loop keep 50. */
   void set_closed_loop_matched(bool on);
+  /* firmware_closed_loop: false (default) = each side's setpoint is rounded
+   * to whole bytes (0.020 m/s steps at 50 bytes per m/s, so 0.1 rad/s in
+   * place asks for 0.020 m/s per side, not 0.030); true = the rounding
+   * remainder is carried to the next frame per side (error feedback), so the
+   * average setpoint is the commanded speed. Reset at 0 and on reversal. */
+  void set_setpoint_dither(bool on);
   /* host_closed_loop: PID gains (m/s per m/s error, as motor_control_*_gain)
    * and feedforward; the integrators restart */
   void set_host_pid(double kp, double ki, double kd);
@@ -1159,6 +1165,9 @@ class RoverRobotics::ProProtocolObject
   std::array<long, 4> speed_raw_{};  // regs 116..122 as received
   std::chrono::steady_clock::time_point oc_since_t_{};
   bool closed_loop_matched_ = false;
+  bool setpoint_dither_ = false;
+  std::array<double, 2> dither_carry_{};  // bytes, per side
+  std::array<int, 2> dither_sign_{};
   // a write / save / factory reset / mode change waiting for the gate
   enum JobKind { JOB_NONE, JOB_WRITE, JOB_SAVE, JOB_DEFAULTS, JOB_MODE };
   JobKind job_kind_ = JOB_NONE;

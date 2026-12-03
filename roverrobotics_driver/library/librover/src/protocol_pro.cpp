@@ -1021,6 +1021,23 @@ int ProProtocolObject::host_side_byte(int side, double cmd_vel, double measured_
       offset += (fwd ? 1.0 : -1.0) * ks * 0.1 / DUTY_PER_BYTE;
     }
   }
+  if (setpoint_dither_ && !closed_loop_ && board_.mode_active == PRO_FIRMWARE_CLOSED_LOOP) {
+    // carry the rounding remainder to the next frame: the average setpoint is
+    // the command, not the nearest 0.020 m/s step (reset at 0 / on reversal)
+    double &carry = dither_carry_[side];
+    const int sign = offset > 0.0 ? 1 : (offset < 0.0 ? -1 : 0);
+    if (cmd_vel == 0.0 || sign == 0 || sign != dither_sign_[side]) carry = 0.0;
+    dither_sign_[side] = cmd_vel == 0.0 ? 0 : sign;
+    if (cmd_vel != 0.0 && sign != 0) {
+      const double want = offset + carry;
+      const double sent = round(want);
+      carry = std::max(-1.0, std::min(1.0, want - sent));
+      offset = sent;
+    }
+  } else {
+    dither_carry_[side] = 0.0;
+    dither_sign_[side] = 0;
+  }
   const int byte = static_cast<int>(c.boundMotorSpeed(
       int(round(offset + MOTOR_NEUTRAL_)), MOTOR_MAX_, MOTOR_MIN_));
   // anti-windup: a saturated byte keeps no integration that pushes further
@@ -3261,6 +3278,13 @@ ProBoardInfo ProProtocolObject::board_info() {
                               ? PRO_SP_SCALE_PER_BYTES_PER_MPS / static_cast<double>(sp_scale)
                               : BYTES_PER_MPS;
   return info;
+}
+
+void ProProtocolObject::set_setpoint_dither(bool on) {
+  std::lock_guard<std::mutex> lock(robotstatus_mutex_);
+  setpoint_dither_ = on;
+  dither_carry_ = {};
+  dither_sign_ = {};
 }
 
 void ProProtocolObject::set_closed_loop_matched(bool on) {

@@ -1756,6 +1756,19 @@ void RobotDriver::setup_pro_fw_params() {
     }
   }
   pro->set_closed_loop_matched(pro_bytes_per_mps_ > 0.0);
+  {
+    rcl_interfaces::msg::ParameterDescriptor d;
+    d.description =
+        "firmware_closed_loop: carry each side's rounding remainder to the next frame so the "
+        "average setpoint is the commanded speed instead of the nearest 0.020 m/s step "
+        "(0.1 rad/s in place otherwise asks for 0.020 m/s per side, not 0.030). Start-up only.";
+    d.read_only = true;
+    const bool dither = declare_parameter("pro_setpoint_dither", false, d);
+    pro->set_setpoint_dither(dither);
+    if (dither) {
+      RCLCPP_INFO(get_logger(), "firmware_closed_loop: setpoint dither on (average = command)");
+    }
+  }
   if (pro_bytes_per_mps_ > 0.0) {
     RCLCPP_INFO(get_logger(), "firmware_closed_loop: %.2f bytes per m/s (fw.sp_scale %ld), "
                               "range +-%.2f m/s; the setpoint follows the board's SP_SCALE",

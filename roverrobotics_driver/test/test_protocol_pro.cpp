@@ -4355,3 +4355,52 @@ TEST(ProFw20009, CounterHelpers) {
   EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x084F), "ran|chip|burst|profile|duty_seen|late_burst");
   EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x074F), "ran|chip|burst|profile|duty_seen");
 }
+
+TEST(ProFw20007, SetpointDitherAveragesBetweenWholeBytes) {
+  FakeBoard board;
+  board.set_firmware(firmware_20007());
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(without_protection(targets_20007()));
+  pro->set_control_mode(RoverRobotics::PRO_FIRMWARE_CLOSED_LOOP);
+  ASSERT_TRUE(wait_board_ready(*pro, 5000ms));
+  auto tail = [&](size_t n) {
+    auto f = board.frames();
+    std::vector<int> l, r;
+    for (size_t i = f.size() > n ? f.size() - n : 0; i < f.size(); ++i) {
+      l.push_back(f[i].l);
+      r.push_back(f[i].r);
+    }
+    return std::make_pair(l, r);
+  };
+  // off (default): 0.03 m/s = 1.5 bytes is rounded, every frame the same byte
+  drive(*pro, 0.03, 0.0, 0.0, 800ms);
+  auto [l0, r0] = tail(20);
+  for (int b : l0) EXPECT_EQ(b, 127);
+  // on: the bytes alternate 126/127 and average 126.5 = 0.030 m/s
+  pro->set_setpoint_dither(true);
+  drive(*pro, 0.03, 0.0, 0.0, 800ms);
+  auto [l1, r1] = tail(40);
+  double sum = 0;
+  for (int b : l1) {
+    EXPECT_TRUE(b == 126 || b == 127) << b;
+    sum += b;
+  }
+  EXPECT_NEAR(sum / l1.size(), 126.5, 0.1);
+  // reverse: same on the other side of neutral, no carry from forward
+  drive(*pro, -0.03, 0.0, 0.0, 800ms);
+  auto [l2, r2] = tail(40);
+  sum = 0;
+  for (int b : l2) {
+    EXPECT_TRUE(b == 123 || b == 124) << b;
+    sum += b;
+  }
+  EXPECT_NEAR(sum / l2.size(), 123.5, 0.1);
+  // stop: neutral, never a leftover step
+  drive(*pro, 0.0, 0.0, 0.0, 600ms);
+  auto [l3, r3] = tail(10);
+  for (int b : l3) EXPECT_EQ(b, 125);
+  // whole-byte speeds are unchanged by the dither
+  drive(*pro, 0.06, 0.0, 0.0, 800ms);
+  auto [l4, r4] = tail(20);
+  for (int b : l4) EXPECT_EQ(b, 128);
+}
