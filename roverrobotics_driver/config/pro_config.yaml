@@ -16,16 +16,324 @@ roverrobotics_driver:
     device_port: "/dev/rover-pro"
     comm_type: "serial"
     speed_topic: "/cmd_vel"
-    max_velocity_step: 0.75       # max reduction in linear velocity per 50 ms cycle
+    max_velocity_step: 0.2        # m/s per 50 ms when slowing or reversing = 4 m/s^2 (raised from 0.10 = 2.0 m/s^2 after teleop tests; 0 = unlimited)
     cmd_vel_timeout_sec: 0.3      # stop if no new twist for >300 ms
     estop_trigger_topic: "/soft_estop/trigger"   # Bool true = stop (PS4/PS5 Cross)
     estop_reset_topic: "/soft_estop/reset"       # Bool true = release (PS4/PS5 Circle)
     estop_status_topic: "/soft_estop/status"     # latched Bool, true while stopped
     estop_state: false                           # true = start up already stopped
     trim_topic: "/trim_event"                    # Rover Pro steering trim
-    control_mode: "OPEN_LOOP" # Open loop = OPEN_LOOP | Closed loop = INDEPENDENT_WHEEL
-    # linear_top_speed:
-    # angular_top_speed:
+    # Control mode; ros2 param set control_mode <mode> switches at run time (robot
+    # stopped only; into/out of firmware_closed_loop sends 3x 240/1 or 240/0 and waits
+    # for reg 110). All three send 125 + 50 bytes per m/s per side.
+    #   open_loop            bytes are open-loop duty (8 duty per byte)
+    #   host_closed_loop     the driver's per-side PID on regs 2/4 (motor_control_*_gain,
+    #                        host_ff.*). TRACTION_CONTROL, INDEPENDENT_WHEEL and
+    #                        closed_loop also select it: the Pro has only this one host
+    #                        controller (librover OdomControl per side)
+    #   firmware_closed_loop the board's speed controller (FW 20004+, reg 100 bits 1/2):
+    #                        bytes are setpoints, (byte - 125) * SP_SCALE / 10 ERPM; at
+    #                        fw.sp_scale 2817 the board tracks the commanded m/s exactly,
+    #                        other values scale it by sp_scale / 2817 (unless
+    #                        pro_bytes_per_mps is set, below). Falls back to
+    #                        open_loop with an ERROR on older firmware
+    # The legacy OPEN_LOOP is still accepted.
+    # open_loop does not regulate speed: load, slope and the dead band (~8 bytes =
+    # 0.16 m/s before a track moves) decide the actual speed. While the board runs
+    # open loop /diagnostics stays WARN "speed not regulated: commanded and actual
+    # speed can differ" with speed_regulated: false.
+    control_mode: "open_loop"
+    # firmware_closed_loop range (start-up only). 0 = 50 bytes per m/s with fw.sp_scale
+    # as configured below (125 bytes = 2.5 m/s at 2817). > 0 = this many bytes per m/s:
+    # fw.sp_scale is replaced by 140850 / pro_bytes_per_mps and the driver maps m/s to
+    # bytes with the board's SP_SCALE readback, so the board tracks the commanded speed
+    # and the range is 125 / pro_bytes_per_mps m/s. 40 = SP_SCALE 3521 = 3.1 m/s.
+    # FW 20007 allows SP_SCALE up to 5000 (pro_bytes_per_mps >= 28.2); 20004..20006 only
+    # up to 3000 (>= 47), otherwise the write is refused (ERROR) and 50 stays in use.
+    # Open loop and host_closed_loop always use 50.
+    pro_bytes_per_mps: 0.0
+    # Tracking / stall monitor, every mode, report only (WARN in /diagnostics, one log
+    # line per event and side, at most every 5 s). Per side it compares the commanded
+    # track speed (after the driver's ramps and the trim) with regs 2/4, only while the
+    # robot is driven: link up, board ready, no e-stop, command stream alive, RPM fresh.
+    # The timers do not count for monitor_settle_s after a command change of more than
+    # half the tracking band. All settable at run time.
+    tracking_abs_mps: 0.1         # tracking: |measured - commanded| > max(abs, rel x |commanded|)
+    tracking_rel: 0.3
+    tracking_time_s: 1.0          #   ... for longer than this
+    stall_min_cmd_mps: 0.05       # stall: |commanded| above this while
+    stall_max_meas_mps: 0.02      #   |measured| stays below this
+    stall_time_s: 1.5             #   ... for longer than this (blocked track, open-loop dead band)
+    monitor_settle_s: 0.5
+    # "warn": report only. "stop": on a stall the command goes to 0 (through the ramp)
+    # and the robot ignores commands until linear.x and angular.z are back at 0
+    # (< 0.01) or the stream stops, much like after an e-stop release.
+    stall_action: "warn"
+    # open_loop only: add the host_ff kS below (per side and direction) to every
+    # non-zero command so small commands clear the dead band; 50 bytes per m/s is
+    # unchanged and host_ff.kv_* are not used. Never applied in firmware_closed_loop or
+    # host_closed_loop (which uses host_ff itself). Needs host_ff.ks_* set; run time.
+    open_loop_ff: false
+    # Nav2 guard: once a second the publishers of speed_topic (and nav2_check_topics,
+    # e.g. the twist_mux inputs "/cmd_vel_nav") are matched against these node names
+    # (substring of the node name); a match while the board runs open_loop is a WARN.
+    # An empty list ([""]) disables it.
+    nav2_node_patterns: ["controller_server", "velocity_smoother", "bt_navigator"]
+    # nav2_check_topics: ["/cmd_vel_nav"]
+    speed_ceiling_enabled: false  # TUNING: no top-speed ceilings (was true); restore after tuning
+    linear_top_speed: 1.5         # used again once speed_ceiling_enabled is true
+    angular_top_speed: 4.84       # used again once speed_ceiling_enabled is true
+    max_linear_acceleration: 1.5  # m/s^2 when speeding up (0 = unlimited)
+    max_angular_acceleration: 15.0 # rad/s^2 when a turn builds up (0 = unlimited); was 6, raised so turns build up fast
+    max_angular_deceleration: 0.0  # rad/s^2 when a turn slows or reverses (0 = unlimited); 8 added 0.2-0.5 s to every turn stop, 20 still left an arc when going from a turn to straight (teleop tests)
+    # Turn shaping. A skid-steer robot yaws slower than its track speeds say: real yaw / track-speed
+    # yaw measured 0.60-0.61 on the ground in 4WD with 10" wheels (tracks ~0.98, 2WD ~0.99; measure
+    # on your surface). The odometry uses turn_traction_factor; with turn_compensation the commanded
+    # angular.z is divided by it, so the robot turns at the commanded rate (ground check: 1.5 -> 1.49,
+    # 3.0 -> 2.99 rad/s). max_turn_side_speed caps the turning part of each side's speed (m/s, 0 = off):
+    # 4WD spins at >= 1.7 m/s per side tripped the battery protection, and at 0.9 m/s per side the
+    # firmware speed loop is already at full duty. All settable at run time.
+    turn_traction_factor: 0.61
+    turn_compensation: true
+    turn_compensation_fade_speed: 0.5  # full compensation spinning in place, none at |linear| >= 0.5 m/s (arcs over-turned with full compensation)
+    # Turn-first side ramp: each side changes by at most side_accel_limit (away from 0) /
+    # side_decel_limit (towards 0) m/s^2, and the turning part is changed first, so going from a
+    # turn to straight kills the turn before speeding up (the board ramps each side on its own and
+    # the reversing inner side lagged by up to 1.5 s: arcs of 31 deg median, up to 124 deg, teleop
+    # 2026-11-24). Keep at or below fw.sp_accel / sp_decel (20000 / 28000 ERPM/s = 1.42 / 1.99 m/s^2).
+    side_accel_limit: 1.4
+    side_decel_limit: 1.95
+    max_turn_side_speed: 1.5   # 1.0 felt like a ceiling in teleop; overcurrent trips seen >= 1.7
+    # The four ramp limits above can be changed at run time; tuning scripts set them to 0
+    # for clean step responses and put them back afterwards.
+    # Flipper: cmd_vel angular.y, a raw offset from neutral (+-125 = full power).
+    # Positive lowers the flipper. Neutral on e-stop, cmd_vel timeout and link loss.
+    # Firmware: identified at connect (latched topic firmware_info, service
+    # ~/get_robot_info, read-only parameter firmware_build). An unknown build holds
+    # the motors neutral; true drives it on the conservative profile (RPM x2, battery reg 24).
+    allow_unknown_firmware: false
+    # Register poll. The board answers one register per frame (245/s measured on
+    # 20002 and 20003) and every frame also carries the motor bytes, so the frame
+    # rate is the command rate too. Keep pro_poll_rate_hz well below 245 (20..150).
+    # Per-register targets: if they add up to more than the frame rate all are
+    # slowed by the same factor; spare frames go to the RPM registers. Out-of-range
+    # values fall back to the default with a WARN; the plan is logged once at INFO.
+    pro_poll_rate_hz: 150.0       # TUNING: 150 for tuning runs (telemetry needs it in firmware closed loop); 110 meets the open-loop targets
+    pro_poll_rpm_hz: 30.0         # wheel RPM regs 2 and 4, each (odometry ignores RPM older than 3 periods)
+    pro_poll_flipper_hz: 10.0     # flipper angle 46 and pots 6, 8, each
+    pro_poll_current_hz: 5.0      # motor currents 10, 12, each
+    pro_poll_slow_hz: 1.0         # temperatures, battery, fan, firmware counters, each
+    pro_poll_telemetry_min_share: 0.3  # board telemetry share of frames (0.1..0.9); 0.7 for CL tuning runs (controller_state ~20 Hz, RPM/flipper slower)
+    # host_closed_loop runs every 30 ms on the latest regs 2/4 and does not integrate an
+    # RPM older than 3 poll periods; keep pro_poll_rpm_hz >= 30 for it (50 with
+    # pro_poll_rate_hz 150 gives a fresh reading for every controller step).
+    # FW 20004+ adds board registers to the poll when reg 100 says they exist: monitor
+    # (104, 132 at 2 Hz, 110 at 5 Hz, 154 on 20006) shares the budget like the groups
+    # above; telemetry (116..126 at 20 Hz in firmware_closed_loop, else 5 Hz; 128, 130,
+    # 112, 114 at 5 Hz; 134, 148..152 at 1 Hz) takes the frames left over, and at least
+    # 30 % of pro_poll_rate_hz. The plan is logged at identification.
+
+    # host_closed_loop feedforward in the firmware's units, so the same numbers mean the
+    # same in both closed loops: kS 0.1 duty per side and direction (640 = 64 duty =
+    # 8 bytes), kV 1e-5 duty/ERPM. All 0 = legacy feed-through (50 bytes per m/s plus
+    # the PID). Settable at run time. Feedforward measured on a test robot:
+    # kS 640/720 fwd, 720/720 rev, kV ~1850-1888.
+    host_ff:
+      ks_l: 0.0
+      ks_r: 0.0
+      ks_l_rev: 0.0
+      ks_r_rev: 0.0
+      kv_l: 0.0
+      kv_r: 0.0
+
+    # Firmware parameters (FW 20004..20006: reg 102 layout 0x0117, ids 0..22; FW 20007:
+    # layout 0x0120, ids 0..31; FW 20008-cl: layout 0x012E, ids 0..45; any other layout
+    # gets no writes). Integers in firmware units; ranges below are the firmware's
+    # (20004..20006 / 20007 / 20008-cl where they differ).
+    # Every value here must be inside the range of every firmware it may meet: the
+    # board's own bounds (regs 140..146) decide, and a value outside them is not written
+    # (ERROR in /diagnostics) while the board keeps its own. Every time the board becomes ready (start, board reset, link
+    # loss) the driver writes each value that differs (241/242/243, motors neutral) and
+    # verifies it (reg 106 + readback); a mismatch is an ERROR in /diagnostics. Live:
+    # ros2 param set /roverrobotics_driver fw.kp 180 (robot stopped; out of range or
+    # moving is rejected with the reason). Writes go to the board's RAM only; the stored
+    # table changes only through ~/save_firmware_params (see allow_firmware_param_save).
+    # A board with another layout gets no writes (ERROR; open_loop still drives).
+    # The values below are the FW 20007 defaults, which match the fleet measurements,
+    # except meas_alpha (see fw_layout_*); ids 23..31 are only written to a 20007 or
+    # 20008-cl board, ids 32..45 only to a 20008-cl board.
+    fw:
+      kp: 150            # 1e-4 duty/ERPM (0..10000); 20004..20007 default 150. 20008-cl: 250
+                         # from fw_layout_012e (its default; the multi-edge estimate halves
+                         # the noise that reaches P)
+      ki: 60             # 1e-3 duty/(ERPM*s) (0..10000)
+      ks_l: 640          # 0.1 duty, left forward break-away (0..3000); measured: 64 duty
+      ks_r: 720          # 0.1 duty, right forward; measured: 72 duty
+      ks_l_rev: 720      # 0.1 duty, left reverse; measured: 72 duty
+      ks_r_rev: 720      # 0.1 duty, right reverse; measured: 72 duty
+      kv_l: 1843         # 1e-5 duty/ERPM (0..20000); measured 1850 fwd / 1885 rev
+      kv_r: 1843         # 1e-5 duty/ERPM; measured 1870 fwd / 1888 rev
+      i_max: 1000        # duty (0..1000)
+      u_max: 1000        # duty (0..1000)
+      meas_alpha: 800    # 1/1000 measurement filter, 0 = raw (0..950). 800 on 20007: the
+                         # best of a 3-repeat sweep on a jack stand (2026-11-23:
+                         # telemetry ripple 3.7 -> 1.8 % from 400 to 800, t90 unchanged).
+                         # 20004..20006 keep 0 and 20008-cl gets 0, both via fw_layout_*
+      # Setpoint slews. FW 20007 no longer accepts sp_accel 0 (off): 2000..32000, and a
+      # 0 here would be refused there with an ERROR (the board keeps its 20000). After a
+      # battery-overcurrent trip the 20006 closed loop re-pushed full effort with the
+      # slews off and the pack shut down; 20000 ERPM/s (~1.4 m/s^2 of setpoint) keeps the
+      # effort near the back-EMF so the battery current stays below the trip (bench: no
+      # trip at 16000 / 24000). 20004..20006 accept 0..32000, so the same 20000 / 28000
+      # are valid there and limit the setpoint the same way.
+      sp_accel: 20000    # ERPM/s (20007: 2000..32000; 20004..20006: 0..32000)
+      sp_decel: 28000    # ERPM/s, 0 = unlimited (0..32000); a zero command always stops at once
+      sp_scale: 2817     # 0.1 ERPM per byte step (100..5000 on 20007, 100..3000 before);
+                         # 2817 = 50 bytes per m/s; see pro_bytes_per_mps
+      tach_stale_ms: 250 # ms (50..1000)
+      tach_fault_ms: 500 # ms (100..5000)
+      tach_fault_u: 150  # duty (20..1000)
+      flipper_min: 0     # duty, 0 = off (0..500)
+      ol_ramp: 660       # FW 20007: duty/s open-loop drive ramp, 0 to full = 1000/rate s (100..2000);
+                         # 660 = the measured 20006 ramp
+      u_slew: 660        # FW 20007: duty/s closed-loop effort rise limit above kS (100..10000)
+      # FW 20008-cl (layout 0x012E) closed-loop precision, tier 1.
+      # The values are the firmware defaults. Setting est_edges, ks_run_*, ka and
+      # cl_flags to 0 (and kp to 150) gives the 20007 controller: fw_profile below.
+      est_edges: 6       # edge intervals averaged by the speed estimate (0..7), 0 = the 20007
+                         # single-period estimate
+      est_win_ms: 40     # ms, longest span of the averaged intervals (5..200)
+      est_decay: 150     # 1/100 mean periods without an edge before the estimate decays
+                         # (100..400; 100 = the 20007 rule)
+      ks_run_l: 606      # 0.1 duty, left forward running friction, FF intercept (0..3000);
+                         # 0 = use ks_l. Measured running line: 60.6 duty
+      ks_run_r: 621      # 0.1 duty, right forward (0..3000); measured: 62.1 duty
+      ks_run_l_rev: 596  # 0.1 duty, left reverse (0..3000); measured: 59.6 duty
+      ks_run_r_rev: 625  # 0.1 duty, right reverse (0..3000); measured: 62.5 duty
+      v_break: 0         # ERPM below which the friction term blends to the break-away ks_*
+                         # (0..5000), 0 = off
+      ka: 900            # 1e-6 duty per ERPM/s of setpoint change (0..10000), 0 = off;
+                         # 900 = tau x kV of the unloaded jack track (raise on the ground)
+      kv_hi: 0           # 1e-5 duty/ERPM added above v_knee (0..2000), 0 = off
+      v_knee: 14000      # ERPM (1000..32000)
+      kp_lo: 0           # 1e-4 duty/ERPM at v_sched and below (0..10000), 0 = kp everywhere
+      v_sched: 0         # ERPM, kp_lo up to it, kp from 2 x v_sched (0..10000)
+      cl_flags: 3        # bit 0 slew-aware integration, bit 1 start without P (0..3);
+                         # 0 = the 20007 integration and start
+      flipper_offset: -1 # FW 20006 only: degrees 0..359, -1 = leave the board's
+                         # calibration (per chassis; the firmware writes flash at once)
+    # Per-firmware replacements (start-up, read-only). On a board whose reg 102 layout
+    # matches, each key here replaces the fw.* / fw_protection.* value of the same name;
+    # every other layout keeps the value above. Keys: fw_layout_0117 (FW 20004..20006),
+    # fw_layout_0120 (FW 20007), fw_layout_012e (FW 20008-cl). Each value is checked
+    # against that firmware's own range at start (outside it: ERROR, not used), so no
+    # firmware is ever sent a value outside its bounds. The fw.* parameters then show
+    # what the connected board gets (INFO log line). Keyed by layout, not build number,
+    # because the layout is what decides which ids exist and what they mean.
+    # Why it is needed: 20008-cl still applies MEAS_ALPHA after its new estimator
+    # (speed_ctrl.c: s->meas = alpha * s->meas + (1 - alpha) * meas_raw), so there is no
+    # firmware-side rule that ignores it. The best value differs: 800 on 20007 (bench
+    # sweep), 0 on 20008-cl (the multi-edge estimate already halves the ripple; alpha 800
+    # on top raises the true overshoot from 8 to 21 %).
+    # 20004..20006 were measured at 0 and keep it.
+    fw_layout_0117:
+      meas_alpha: 0      # FW 20004..20006: unchanged
+    fw_layout_012e:
+      meas_alpha: 0      # FW 20008-cl: no filter on top of the multi-edge estimate
+      kp: 250            # FW 20008-cl default (0..10000); a stored 20007 table with KP 150
+                         # is migrated to 250 by the firmware, so nothing is written for it
+    # FW 20008-cl only: "configured" = fw.* with fw_layout_012e.*; "20007" = what a 20007
+    # board gets (fw.* with fw_layout_0120.*: kp 150, meas_alpha 800) with est_edges,
+    # ks_run_*, v_break, ka, kv_hi, kp_lo and cl_flags at 0, i.e. the 20007 controller on
+    # the same flash for an A/B run. At run time (robot stopped):
+    #   ros2 param set /roverrobotics_driver fw_profile 20007       # B: 20007 controller
+    #   ros2 param set /roverrobotics_driver fw_profile configured  # A: 20008-cl (or 20008)
+    # Every changed value is range-checked first, then written and read back; fw.* follow.
+    # Refused on any other firmware.
+    fw_profile: "configured"
+    # Protection limits: written only with allow_firmware_protection_params: true (read
+    # at start). Otherwise the board's values stay and /diagnostics reports them next to
+    # these. ilim_* stay 0 (off) until the motor current sensing is calibrated.
+    allow_firmware_protection_params: false
+    fw_protection:
+      watchdog_ms: 333   # ms comms watchdog (100..1000)
+      bat_oc_trip: 512   # battery-side counts (200..512, can only be lowered)
+      lowv_warn: 0       # cell ADC counts, 0 = off (0..1023)
+      ilim_l: 0          # motor current counts, 0 = off (0..1023)
+      ilim_r: 0
+      # FW 20007 battery-trip back-off (closed loop) and fan profile:
+      oc_holdoff_ms: 500     # ms effort 0 after a battery trip clears (100..5000)
+      oc_ramp: 330           # duty/s effort rise limit in the ramp-back, never above u_slew (50..2000)
+      oc_latch_n: 3          # trips within oc_window_ms that latch effort 0 until a 0 command (1..10)
+      oc_window_ms: 10000    # ms (1000..30000)
+      fan_t_start: 40        # deg C fan profile start, 50 % duty (25..50)
+      fan_t_full: 50         # deg C fan profile 100 % duty, used as >= fan_t_start + 4 (30..70)
+      fan_motion_min: 120    # fan duty while the tracks move and 5 s after, 240 = 100 %, 0 = off (0..240)
+    # ~/save_firmware_params (std_srvs/Trigger, armed 3x 244/A5, checks reg 138 and
+    # DIRTY) is refused while this is false. Keep it false until the 20005 boot with a
+    # saved table is verified on each board. ~/factory_reset_firmware_params (3x 245/5A)
+    # loads the firmware defaults into RAM only.
+    allow_firmware_param_save: false
+    # Telemetry: ~/controller_state (Float32MultiArray, 20 Hz, same layout in every
+    # mode; layout in roverrobotics_ros2_driver.cpp and layout.dim[0].label) and the
+    # /diagnostics entry "roverrobotics_driver: firmware controller" (1 Hz).
+    # Fields 2..13 are NaN and field 19 (valid) is 0 while the link is down or the
+    # telemetry is older than 3 poll periods (14..17 too while the link is down);
+    # field 18 (age_ms) keeps counting.
+    # What fields 2..9 mean per mode (index 0 = control mode):
+    #   open_loop            setpoint = the commanded side speed (after ramps and trim;
+    #                        nothing tracks it), measured = regs 2/4, effort = 8 x
+    #                        (byte - 125) incl. the open_loop_ff kS, integral = 0
+    #   host_closed_loop     setpoint = the commanded side speed, measured = regs 2/4,
+    #                        effort = the byte the host PID + host_ff sent, integral =
+    #                        Ki x integrated error (duty)
+    #   firmware_closed_loop regs 116..130: the board's setpoint (after fw.sp_accel /
+    #                        sp_decel and x sp_scale / 2817), its filtered measurement,
+    #                        its duty and its integral. FW 20007 sends 116..122 as
+    #                        ERPM >> reg 245 (= 2); the driver multiplies them back, so
+    #                        the fields are always ERPM / m/s
+    # Fields 20..25 (FW 20007, NaN otherwise): fan chip temperatures 1/2 (deg C), fan
+    # duty %, fan floor %, battery-overcurrent trips, back-off state (3 = latched).
+    # Fields 26..28 (FW 20008-cl, NaN otherwise): edge intervals the speed estimate
+    # averaged left/right (reg 247, 0..6; 0 = no reading), fw_profile (0 configured,
+    # 1 20007).
+    # FW 20007 /diagnostics statuses (1 Hz, only when reg 100 has the bit):
+    #   "roverrobotics_driver: thermal": WARN at thermal_warn_c, ERROR at
+    #     thermal_error_c (hottest readable input), WARN for an input that does not read,
+    #     ERROR when the fan stays more than 10 % below the duty the board commands for
+    #     fan_fault_s. Temperatures are the chip's raw byte (1 deg C per LSB, to be checked
+    #     with a thermometer). Settable at run time.
+    #   "roverrobotics_driver: battery protection": WARN for 30 s after a trip the driver
+    #     saw and while the back-off runs, ERROR "battery overcurrent latched - send zero
+    #     velocity to clear" while latched; trip count, last-trip context, peaks (raw).
+    #   "roverrobotics_driver: i2c2": per-job timeouts / NACKs, WARN for 30 s after they rise.
+    # Polled at 1 Hz each (I2C2 201..213, fan 215..221, trips 225, peaks 239/241) and 5 Hz
+    # (back-off 243) from the telemetry share; 223..237 are read once per new trip.
+    thermal_warn_c: 45.0
+    thermal_error_c: 55.0
+    fan_fault_s: 10.0               # s below the commanded duty with no rise (the fan chip ramps slowly)
+    # /diagnostics, one status per subsystem ("rover_pro: link", board, firmware,
+    # controller, drive_left, drive_right, flipper, battery, thermal, safety, teleop,
+    # odometry, polling), each always with its key values and an "action" key (what to
+    # check first). One-screen summary: ros2 run roverrobotics_driver rover_pro_doctor.
+    # Tree view: pro.launch.py diagnostics_aggregator:=true, then rqt_robot_monitor.
+    diagnostics_pro_hz: 2.0
+    # also publish the older "roverrobotics_driver: drivetrain" / "firmware controller" /
+    # thermal / battery protection / i2c2 statuses (scripts and the burn-in tool read them)
+    diagnostics_legacy: true
+    diag_bad_frames_warn_per_s: 2.0  # checksum failures (or board UART errors) per s: WARN
+    diag_poll_min_ratio: 0.5         # a register group below this share of its target rate: WARN
+    diag_poll_window_s: 5.0          # rates are averaged over this window
+    diag_saturation_warn_s: 0.5      # effort at its limit (reg 112 bits 4/5) longer: WARN
+    diag_flipper_stall_s: 2.0        # flipper commanded, angle unchanged this long: WARN
+    diag_flipper_stall_min_cmd: 25.0 # |angular.y| that should move the flipper
+    diag_flipper_stall_min_deg: 2.0
+    diag_flipper_pot_disagree_deg: 40.0
+    diag_clock_jump_s: 2.0           # system clock step (no RTC: NTP at boot) shown for 60 s
+    diag_clock_jump_hold_s: 60.0
+    diag_port_check_s: 5.0           # look for other programs with the port open (0 = off)
+    teleop_joy_topic: "/joy"
+    teleop_pad_battery_warn_pct: 20
     odom_topic: "/odometry/wheels"
     odom_frame_id: "odom"
     odom_child_frame_id: "base_link" # Set this to the base frame of the robot
@@ -38,11 +346,17 @@ roverrobotics_driver:
 joy_manager:
   ros__parameters:
     lin_increment: 0.22
-    ang_increment: 0.22
-    max_lin_speed: 1.10
-    max_ang_speed: 4.84
+    ang_increment: 0.44           # TUNING: bigger D-pad turn steps so 13.7 rad/s is reachable (was 0.22)
+    max_lin_speed: 2.5            # TUNING: pad ceiling raised to the Pro's rated 2.5 m/s (was 1.10)
+    max_ang_speed: 13.7           # TUNING: pad ceiling = 2.5 m/s per track / 0.1825 m (was 4.84)
     start_lin_throttle: 0.66
     start_ang_throttle: 1.1
+    # Flipper on the right stick (angular.y). Not scaled by the D-pad turn throttle.
+    # Stick travel past the deadzone maps onto this raw effort band. 28-35 turns the
+    # flipper steadily on every chassis tested; 25-26 can stall at the heavy angle.
+    # 55 matches the previous full-stick power.
+    flipper_min_effort: 28.0
+    flipper_max_effort: 55.0
 
 joint_state_publisher:
   ros__parameters:
