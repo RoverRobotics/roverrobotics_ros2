@@ -9,6 +9,7 @@ PKG = pathlib.Path(__file__).resolve().parents[1]
 CONFIG = PKG / 'config'
 LAUNCH = PKG / 'launch'
 DRIVER_SRC = PKG / 'src' / 'roverrobotics_ros2_driver.cpp'
+PRO_PROTOCOL_SRC = PKG / 'library' / 'librover' / 'src' / 'protocol_pro.cpp'
 DESCRIPTION = PKG.parent / 'roverrobotics_description'
 
 ROBOT_CONFIGS = sorted(CONFIG.glob('*_config.yaml'))
@@ -18,6 +19,8 @@ CAN_ROBOTS = {'max_130', 'max_150', 'mega', 'mini', 'miti', 'miti_65'}
 
 ROBOT_TYPES = {'pro', 'zero2', 'mini_2wd', 'mini', 'miti', 'max', 'mega'}
 CONTROL_MODES = {'TRACTION_CONTROL', 'INDEPENDENT_WHEEL', 'closed_loop', 'OPEN_LOOP'}
+# the Rover Pro has its own three modes (control_mode in pro_config.yaml)
+PRO_CONTROL_MODES = {'open_loop', 'host_closed_loop', 'firmware_closed_loop'}
 # not read by the driver
 DOCUMENTATION_KEYS = {'drivetrain'}
 
@@ -27,9 +30,42 @@ def driver_params(path):
     return data['roverrobotics_driver']['ros__parameters']
 
 
+def flat_names(params, prefix=''):
+    """ROS names of a parameter block: nested YAML maps become dotted names (fw: {kp: ..} -> fw.kp)"""
+    names = set()
+    for key, value in params.items():
+        if isinstance(value, dict):
+            names |= flat_names(value, f'{prefix}{key}.')
+        else:
+            names.add(f'{prefix}{key}')
+    return names
+
+
 def declared_parameters():
     src = DRIVER_SRC.read_text()
-    return set(re.findall(r'declare_(?:parameter|number_)\(\s*"([a-z0-9_]+)"', src))
+    return set(re.findall(r'declare_(?:parameter|number_)\(\s*"([a-z0-9_.]+)"', src))
+
+
+def pro_firmware_tables():
+    """Rover Pro firmware parameter tables in protocol_pro.cpp: layout -> [(name, protection)].
+    PRO_FW_PARAMS is the newest layout; the driver declares its entries at run time as fw.<name>
+    or fw_protection.<name>, and fw_layout_<layout>.<name> overrides one layout."""
+    src = PRO_PROTOCOL_SRC.read_text()
+    tables = {}
+    for suffix, body in re.findall(r'const ProFwParamSpec PRO_FW_PARAMS(_[0-9A-F]{4})?\[[A-Z0-9_]+\] = \{(.*?)\n\};',
+                                   src, re.S):
+        rows = re.findall(r'\{"([a-z0-9_]+)",\s*"[A-Za-z0-9_]+",\s*(?:"[^"]*"\s*)+,(?:\s*-?\d+,){3}\s*(true|false)\}', body)
+        tables[suffix.lstrip('_').lower() or 'newest'] = [(n, p == 'true') for n, p in rows]
+    return tables
+
+
+def pro_runtime_parameters():
+    tables = pro_firmware_tables()
+    names = {('fw_protection.' if prot else 'fw.') + n for n, prot in tables['newest']}
+    for layout, rows in tables.items():
+        layout = '0130' if layout == 'newest' else layout
+        names |= {f'fw_layout_{layout}.{n}' for n, _ in rows}
+    return names
 
 
 def robot_id(path):
@@ -54,7 +90,8 @@ def test_every_yaml_parses(path):
 
 @pytest.mark.parametrize('path', ROBOT_CONFIGS, ids=robot_id)
 def test_no_unknown_driver_parameters(path, declared):
-    unknown = sorted(set(driver_params(path)) - declared - DOCUMENTATION_KEYS)
+    known = declared | (pro_runtime_parameters() if robot_id(path) == 'pro' else set())
+    unknown = sorted(flat_names(driver_params(path)) - known - DOCUMENTATION_KEYS)
     assert not unknown, f'not declared by the driver, so silently ignored: {unknown}'
 
 
@@ -63,7 +100,8 @@ def test_robot_type_and_control_mode(path):
     p = driver_params(path)
     assert p['robot_type'] in ROBOT_TYPES
     if 'control_mode' in p:
-        assert p['control_mode'] in CONTROL_MODES
+        modes = PRO_CONTROL_MODES if p['robot_type'] == 'pro' else CONTROL_MODES
+        assert p['control_mode'] in modes
 
 
 @pytest.mark.parametrize('path', ROBOT_CONFIGS, ids=robot_id)
