@@ -326,6 +326,11 @@ struct ProDiagConfig {
   double clock_jump_hold_s = 60.0;      // shown as WARN this long
   int pad_battery_warn_pct = 20;
   unsigned odom_stale_run_warn = 3;     // odometry ticks skipped in a row
+  /* FW 20009: DIRO direction changes per second on one side above this:
+   * WARN (0 = off until the bench sets a value) */
+  double fw9_diro_warn_hz = 0.0;
+  /* FW 20009: I2C2 bus clears per minute above this: WARN */
+  double fw9_i2c2_clears_warn_per_min = 1.0;
   /* non-finite or negative values fall back to the default; one line each */
   std::vector<std::string> validate() {
     std::vector<std::string> out;
@@ -347,6 +352,9 @@ struct ProDiagConfig {
     fix(flipper_pot_disagree_deg, d.flipper_pot_disagree_deg, "diag_flipper_pot_disagree_deg");
     fix(clock_jump_s, d.clock_jump_s, "diag_clock_jump_s");
     fix(clock_jump_hold_s, d.clock_jump_hold_s, "diag_clock_jump_hold_s");
+    fix(fw9_diro_warn_hz, d.fw9_diro_warn_hz, "diag_fw9_diro_warn_hz");
+    fix(fw9_i2c2_clears_warn_per_min, d.fw9_i2c2_clears_warn_per_min,
+        "diag_fw9_i2c2_clears_warn_per_min");
     if (poll_window_s < 1.0) poll_window_s = 1.0;
     return out;
   }
@@ -719,7 +727,7 @@ class ProDiagnostics {
     e.add("loop_faults_sticky", pro_hex(b.faults_sticky, 4));
     e.add("loop_faults_sticky_bits", ProBoardInfo::loop_fault_names(b.faults_sticky));
     e.add("telemetry_valid", pro_bool(b.telemetry_valid));
-    e.add("fw_profile", b.layout == PRO_FW_PARAM_LAYOUT_012E ? pro_fw_profile_name(b.fw_profile) : "configured");
+    e.add("fw_profile", pro_fw_layout_has_cl(b.layout) ? pro_fw_profile_name(b.fw_profile) : "configured");
     /* row 9 */
     if (!b.mode_error.empty()) {
       e.raise(PRO_DIAG_ERROR, b.mode_error,
@@ -741,6 +749,7 @@ class ProDiagnostics {
                 "report it with a bag; check the board CPU load (I2C2 errors?)");
       }
     }
+    fw9_controller(in, e);
     if (in.stall_hold) {
       e.raise(PRO_DIAG_WARN, "stopped after a track stall (stall_action stop): waiting for zero velocity",
               "clear the obstacle, then send zero velocity (let go of the sticks)");
@@ -785,7 +794,9 @@ class ProDiagnostics {
     e.add("saturated", bits ? pro_bool(f & sat) : "");
     e.add("saturated_s", pro_fmt("%.2f", sat_s));
     e.add("current_limit", bits ? pro_bool(f & ilim) : "");
-    e.add("motor_driver_fault", "not reported by this firmware (FF pins: FW 20008)");
+    e.add("motor_driver_fault", in.board.fw9.present ? "see rover_pro: controller (FW 20009 A3930 flags)"
+                                                       : "not reported by this firmware (FF pins: FW 20009)");
+    fw9_drive(in, side, e);
     if (!stale(in, e, "drive")) {
       /* row 12 */
       if (m.stall) {
@@ -972,6 +983,7 @@ class ProDiagnostics {
       /* row 20 */
       i2c2_items(3, e);
     }
+    fw9_battery(in, e);
     const std::string pct_text = std::string("; percentage from ") +
                                  (pct.from_soc ? "SMBus SOC" : "the voltage map (swings with load)");
     e.finish(oc ? battery_.ok_message(b) + pct_text
@@ -1025,6 +1037,7 @@ class ProDiagnostics {
       }
       for (int j : {0, 1, 2, 4}) i2c2_items(j, e);
     }
+    fw9_thermal(in, e);
     e.finish(cap ? "ok" : "ok (no temperature sensors on this firmware; FW 20007+)");
     return e;
   }
@@ -1185,6 +1198,198 @@ class ProDiagnostics {
     e.finish(worst.empty() ? "ok (measuring)" : "ok");
     return e;
   }
+
+  /* ---- FW 20009; values only on a 20009 board ---- */
+  static std::string fw9_num(long v) { return v < 0 || v == 0x8000 ? std::string("") : std::to_string(v); }
+  static bool fw9_ok(long v) { return v >= 0 && v != 0x8000; }
+
+  void fw9_drive(const ProDiagInput &in, int side, ProDiagEntry &e) {
+    const ProFw20009 &f = in.board.fw9;
+    if (!f.present) return;
+    const double t = in.now_s;
+    if (fw9_ok(f.dir[side])) {
+      diro_rate_[side].add(t, static_cast<double>(f.dir_changes[side]));
+      glitch_rate_[side].add(t, static_cast<double>(f.dir_glitches[side]));
+    }
+    if (fw9_ok(f.kicks)) kick_rate_[side].add(t, static_cast<double>(f.kicks_total[side]));
+    const double dr = diro_rate_[side].rate(2.0), gr = glitch_rate_[side].rate(2.0);
+    e.add("diro_changes", std::to_string(f.dir_changes[side]));
+    e.add("diro_changes_per_s", dr < 0 ? "" : pro_fmt("%.1f", dr));
+    e.add("diro_glitches_forgiven", std::to_string(f.dir_glitches[side]));
+    e.add("diro_glitches_per_s", gr < 0 ? "" : pro_fmt("%.1f", gr));
+    e.add("breakaway_kicks", std::to_string(f.kicks_total[side]));
+    e.add("tach_interval_probe", fw9_num(f.probe[side]));
+    if (!live(in)) return;
+    if (config_.fw9_diro_warn_hz > 0.0 && dr > config_.fw9_diro_warn_hz) {
+      e.raise(PRO_DIAG_WARN,
+              pro_fmt("%.1f", dr) + " speed-sensor direction changes per second (DIRO flicker: the "
+                                    "speed reading can drop to 0 at low speed)",
+              "FW 20009: CL_FLAGS bit 3 (dir_glitch) filters one-edge flicker; check the motor connector");
+    }
+  }
+
+  void fw9_controller(const ProDiagInput &in, ProDiagEntry &e) {
+    const ProBoardInfo &b = in.board;
+    const ProFw20009 &f = b.fw9;
+    if (!f.present) return;
+    const long flags = b.param_count > 45 ? b.value[45] : -1;
+    e.add("cl_flags", fw9_num(flags));
+    e.add("cl_flags_bits", pro_cl_flag_names(flags));
+    e.add("ff_voltage_scale", fw9_ok(f.ff_scale) && (f.ff_scale & (1 << 12))
+                                  ? pro_fmt("%.3f", (f.ff_scale & 0xFFF) / 1000.0) : "");
+    e.add("loop_samples_per_s", fw9_num(f.loop_samples));
+    e.add("flipper_reversals_zero_first", fw9_num(f.flip_reversals));
+    e.add("a3930_flags", pro_hex(fw9_ok(f.a3930) ? f.a3930 : -1, 4));
+    e.add("a3930_flag_changes", fw9_num(f.a3930_changes));
+    if (!live(in)) return;
+    if (fw9_ok(f.ff_scale) && (f.ff_scale & (1 << 12)) && (f.ff_scale & ((1 << 13) | (1 << 14)))) {
+      e.raise(PRO_DIAG_WARN,
+              (f.ff_scale & (1 << 14)) ? "voltage feedforward: no valid battery voltage (scale held)"
+                                       : "voltage feedforward scale clamped (battery voltage out of range)",
+              "check the battery voltage reading (regs 24/26)");
+    }
+    if (flags >= 0 && (flags & PRO_CL_TIMER4_SCHED) && fw9_ok(f.loop_samples) && f.loop_samples < 95) {
+      e.raise(PRO_DIAG_WARN, "control loop ran " + std::to_string(f.loop_samples) +
+                                 " of 100 samples in the last second (Timer4 scheduling on)",
+              "report it with a bag");
+    }
+    if (fw9_ok(f.a3930) && (f.a3930 & 0x0F00)) {
+      e.raise(PRO_DIAG_WARN, "motor driver fault flag changed (" +
+                                 std::string((f.a3930 & 0x0300) ? "M1" : "") +
+                                 ((f.a3930 & 0x0300) && (f.a3930 & 0x0C00) ? "/" : "") +
+                                 ((f.a3930 & 0x0C00) ? "M2" : "") + "), decoding pending",
+              "note when it happened; check the motor wiring; report it with a bag");
+    }
+  }
+
+  void fw9_battery(const ProDiagInput &in, ProDiagEntry &e) {
+    const ProBoardInfo &b = in.board;
+    const ProFw20009 &f = b.fw9;
+    if (!f.present) return;
+    const long path = fw9_ok(f.power_bus) ? (f.power_bus & 0x0F) : -1;
+    e.add("boot_power_bus_path", path < 0 ? "" : ProFw20009::power_bus_path_name(path));
+    e.add("boot_battery_name_a", ProFw20009::name_text(f.name_a));
+    e.add("boot_battery_name_b", ProFw20009::name_text(f.name_b));
+    e.add("soft_limit", fw9_ok(f.bil) ? ((f.bil & (1 << 11)) ? ((f.bil & (1 << 12)) ? "limiting" : "armed") : "off") : "");
+    e.add("soft_limit_cap_duty", fw9_ok(f.bil) && (f.bil & (1 << 11)) ? std::to_string(f.bil & 0x7FF) : "");
+    e.add("soft_limit_engagements", fw9_num(f.bil_count));
+    // batch 3b: low-voltage derate, reg 131
+    const bool lv = fw9_ok(f.lowv);
+    e.add("lowv_derate", lv ? ((f.lowv & (1 << 10)) ? ((f.lowv & (1 << 11)) ? "derating" : "armed") : "off") : "");
+    e.add("lowv_cap_duty", lv && (f.lowv & (1 << 10)) ? std::to_string(f.lowv & 0x3FF) : "");
+    e.add("lowv_state", !lv ? "" : (f.lowv & (1 << 12)) ? "no_voltage" : (f.lowv & (1 << 13)) ? "below_floor"
+                                 : (f.lowv & (1 << 14)) ? "below_start" : "ok");
+    e.add("oc_counter_now", fw9_ok(f.oc_trace) ? std::to_string((f.oc_trace >> 8) & 0xFF) : "");
+    e.add("oc_counter_max_seen", fw9_num(f.oc_trace_max));
+    const long inj = fw9_ok(f.hook) ? (f.hook >> 2) & 0x3F : -1;
+    e.add("test_hook", fw9_ok(f.hook) ? ((f.hook & 1) ? "UNLOCKED" : "locked") : "");
+    e.add("test_hook_injections", fw9_num(inj));
+    const bool injected = b.oc_trips > 0 && b.oc_context_valid && b.oc_last >= 0 &&
+                          !(b.oc_last & 0x0300);
+    e.add("last_trip_injected", b.oc_trips > 0 && b.oc_context_valid ? pro_bool(injected) : "");
+    if (!live(in)) return;
+    if (path == 7) {
+      e.raise(PRO_DIAG_WARN, "battery not recognised at boot (power bus came up through the ~15 s "
+                             "hybrid soft start)",
+              "check the pack and its SMBus connection; boot_battery_name_* show what was read");
+    }
+    if (fw9_ok(f.bil) && (f.bil & (1 << 12))) {
+      e.raise(PRO_DIAG_WARN, "battery soft limit active (drive capped at " + std::to_string(f.bil & 0x7FF) + ")",
+              "reduce acceleration or the load");
+    }
+    if (f.oc_trace_max >= 8) {
+      e.raise(PRO_DIAG_WARN, "close to a battery trip (overcurrent counter reached " +
+                                 std::to_string(f.oc_trace_max) + " of 11)",
+              "reduce acceleration or the load");
+    }
+    if (lv && (f.lowv & (1 << 11))) {
+      e.raise(PRO_DIAG_WARN, "low battery: drive capped at " + std::to_string(f.lowv & 0x3FF) + " (low-voltage derate)",
+              "charge or swap the battery");
+    } else if (lv && (f.lowv & ((1 << 13) | (1 << 14)))) {
+      e.raise(PRO_DIAG_WARN, std::string("low battery (") + ((f.lowv & (1 << 13)) ? "below 12.4 V" : "below 13.2 V") +
+                                 " per section)", "charge or swap the battery");
+    }
+    if (fw9_ok(f.hook) && (f.hook & 1)) {
+      e.raise(PRO_DIAG_WARN, "battery-trip test hook UNLOCKED (bench test; injections possible)",
+              "only for bench tests; it locks itself after 60 s");
+    }
+    if (injected) {
+      e.raise(PRO_DIAG_WARN, "the last battery trip was injected by the test hook (bench test)",
+              "nothing to fix if this was a bench test; otherwise report it");
+    }
+  }
+
+  void fw9_thermal(const ProDiagInput &in, ProDiagEntry &e) {
+    const ProFw20009 &f = in.board.fw9;
+    if (!f.present) return;
+    e.add("fan_startup_status", pro_hex(fw9_ok(f.fan_boot) ? f.fan_boot : -1, 4));
+    e.add("fan_startup", ProFw20009::fan_boot_names(fw9_ok(f.fan_boot) ? f.fan_boot : -1));
+    e.add("fan_startup_retries", fw9_ok(f.fan_boot) ? std::to_string((f.fan_boot >> 8) & 0x07) : "");
+    e.add("fan_late_burst", fw9_ok(f.fan_boot) ? ((f.fan_boot & ProFw20009::FB_LATE) ? "ran" : "not run") : "");
+    e.add("fan_startup_wait_ms", fw9_ok(f.fan_boot) ? std::to_string(100 * ((f.fan_boot >> 12) & 0x07)) : "");
+    // batch 3b: fan rotation from the tach, reg 159
+    const bool ft = fw9_ok(f.fan_tach);
+    e.add("fan_tach", ft ? std::to_string(f.fan_tach & 0xFF) : "");
+    e.add("fan_rotation", !ft ? "" : (f.fan_tach & (1 << 13)) ? "NOT_SPINNING" : (f.fan_tach & (1 << 14)) ? "tach_unavailable"
+                                   : (f.fan_tach & 0xFF) == 0 ? "unknown" : (f.fan_tach & 0xFF) == 0xFF ? "stopped" : "spinning");
+    e.add("fan_boot_rotation_s", ft && ((f.fan_tach >> 8) & 0x0F) != 15 ? std::to_string((f.fan_tach >> 8) & 0x0F) : "");
+    // batch 3c: MAX6615 reg 0x1C (D0..D5) read once at boot, for diagnosis only (meaning unconfirmed)
+    e.add("fan_chip_reg1c", f.fan_reg1c >= 0 ? pro_hex(f.fan_reg1c, 2) : "");
+    e.add("i2c2_bus_clears", fw9_num(f.i2c2_clears));
+    e.add("i2c2_errors_total", fw9_num(f.i2c2_errors));
+    e.add("i2c2_timeouts_total", fw9_num(f.i2c2_timeouts));
+    e.add("i2c2_bus_state", pro_hex(fw9_ok(f.i2c2_bus) ? f.i2c2_bus : -1, 4));
+    const bool th = fw9_ok(f.thermal);
+    e.add("thermal_derate", th ? ((f.thermal & (1 << 11)) ? ((f.thermal & (1 << 12)) ? "derating" : "armed") : "off") : "");
+    e.add("thermal_cap_duty", th && (f.thermal & (1 << 11)) ? std::to_string(f.thermal & 0x7FF) : "");
+    e.add("thermal_effective_c", fw9_ok(f.thermal_t) && (f.thermal_t & 0xFF) != 0xFF ? std::to_string(f.thermal_t & 0xFF) : "");
+    if (fw9_ok(f.i2c2_clears)) clears_rate_.add(in.now_s, static_cast<double>(f.i2c2_clears));
+    if (!live(in)) return;
+    if (fw9_ok(f.fan_boot) && (f.fan_boot & ProFw20009::FB_FAILED)) {
+      e.raise(PRO_DIAG_ERROR, "fan start-up failed (reg 255): the fan chip did not take the start-up commands",
+              "check the fan and its connector; power-cycle the main switch; report it");
+    } else if (fw9_ok(f.fan_boot) && (f.fan_boot & ProFw20009::FB_MISMATCH)) {
+      e.raise(PRO_DIAG_WARN, "fan start-up: a fan register read back differently (reg 255 MISMATCH)",
+              "check that the fan turns; report it");
+    }
+    if (ft && (f.fan_tach & (1 << 13))) {
+      e.raise(PRO_DIAG_ERROR, "fan NOT spinning: commanded >= 50 % for 10 s, tach stalled",
+              "stop and let it cool; check the fan, its connector and its +12 V");
+    }
+    // batch 3c: reg 159 bit 14 = tach unavailable (stuck 0xFF at high duty, never a valid reading):
+    // the fan's speed cannot be checked on this robot; that is not a fault, so the status stays OK
+    // (shown as fan_rotation = tach_unavailable)
+    if (ft && (f.fan_tach & (1 << 14)) && !(f.fan_tach & (1 << 13))) {
+      e.raise(PRO_DIAG_OK, "fan speed reading unavailable (the fan's tach does not report; fan not monitored)",
+              "nothing to do; listen for the fan at power-on");
+    }
+    if (fw9_ok(f.i2c2_bus) && (f.i2c2_bus & ProFw20009::BUS_FAN_LOST)) {
+      e.raise(PRO_DIAG_ERROR, "fan controller unreachable (no cooling control)",
+              "stop, let it cool, power-cycle the main switch; check the I2C2 wiring");
+    }
+    if (fw9_ok(f.i2c2_bus) && (f.i2c2_bus & (ProFw20009::BUS_SDA_STUCK | ProFw20009::BUS_SCL_STUCK))) {
+      e.raise(PRO_DIAG_WARN, std::string("I2C2 ") + ((f.i2c2_bus & ProFw20009::BUS_SDA_STUCK) ? "SDA" : "SCL") +
+                                 " line still low after a bus clear",
+              "power-cycle the main switch; check the fan and battery-A connectors");
+    }
+    const double cr = clears_rate_.rate(30.0);
+    if (cr > 0 && cr * 60.0 > config_.fw9_i2c2_clears_warn_per_min) {
+      e.raise(PRO_DIAG_WARN, "I2C2 bus cleared " + pro_fmt("%.1f", cr * 60.0) + " times per minute",
+              "check the fan and battery-A connectors");
+    }
+    if (th && (f.thermal & (1 << 13))) {
+      e.raise(PRO_DIAG_ERROR, "thermal derate blind: no valid temperature, drive capped",
+              "check the temperature sensors (rover_pro: thermal values)");
+    } else if (th && (f.thermal & (1 << 12))) {
+      e.raise(PRO_DIAG_WARN, "drive power limited to " + pro_fmt("%.0f", (f.thermal & 0x7FF) / 10.0) +
+                                 " % (board " + (fw9_ok(f.thermal_t) ? std::to_string(f.thermal_t & 0xFF) : std::string("?")) + " deg C)",
+              "stop, let it cool, check the ventilation");
+    }
+  }
+  ProRateMeter diro_rate_[2] = {ProRateMeter(10.0), ProRateMeter(10.0)};
+  ProRateMeter glitch_rate_[2] = {ProRateMeter(10.0), ProRateMeter(10.0)};
+  ProRateMeter kick_rate_[2] = {ProRateMeter(10.0), ProRateMeter(10.0)};
+  ProRateMeter clears_rate_{300.0};
 
   ProDiagConfig config_;
   ProRateMeter rx_bad_, rx_valid_, tx_, uart_err_, frame_rej_, odom_;

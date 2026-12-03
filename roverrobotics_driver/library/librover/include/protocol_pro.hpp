@@ -36,6 +36,10 @@ struct ProControllerState;
  *    running friction, acceleration feedforward, KV_HI, the KP schedule and
  *    CL_FLAGS. With every one of them off and KP 150 the controller is the
  *    20007 one (pro_fw_param_off_value()).
+ *  0x0130 (FW 20009): ids 0..47; ids 0..45 as 0x012E except the
+ *    TACH_FAULT_U default 400 (was 150) and CL_FLAGS 0..255 (bits 2..7 new);
+ *    id 46 FLIP_RAMP and id 47 BAT_ILIM_PCT (protection) appended. Their
+ *    readbacks are regs 252/254, the last even registers.
  * The parameters a board has are the ones of its layout; a board with any
  * other layout gets no parameter traffic.
  */
@@ -51,11 +55,32 @@ struct ProFwParamSpec {
    * written only when the driver is allowed to (allow_firmware_protection_params) */
   bool protection;
 };
-/* the largest table (layout 0x012E); arrays indexed by id have this size */
-constexpr int PRO_FW_PARAM_COUNT = 46;
-/* layout 0x012E (FW 20008-cl), ids 0..45; the newest meaning of every id */
+/* the largest table (layout 0x0130); arrays indexed by id have this size */
+constexpr int PRO_FW_PARAM_COUNT = 48;
+/* layout 0x0130 (FW 20009), ids 0..47; the newest meaning of every id */
 extern const ProFwParamSpec PRO_FW_PARAMS[PRO_FW_PARAM_COUNT];
+constexpr uint16_t PRO_FW_PARAM_LAYOUT_0130 = 0x0130;
+/* layout 0x012E (FW 20008-cl), ids 0..45 */
+constexpr int PRO_FW_PARAM_COUNT_012E = 46;
+extern const ProFwParamSpec PRO_FW_PARAMS_012E[PRO_FW_PARAM_COUNT_012E];
 constexpr uint16_t PRO_FW_PARAM_LAYOUT_012E = 0x012E;
+/* CL_FLAGS (id 45) bits. 0/1 from FW 20008-cl; 2..7 from FW 20009 (all off by
+ * default there; a 20008-cl board only accepts 0..3) */
+enum ProClFlag : uint16_t {
+  PRO_CL_SLEW_INTEGRATION = 1u << 0,
+  PRO_CL_START_WITHOUT_P = 1u << 1,
+  PRO_CL_STICK = 1u << 2,          // 20009: stick-slip hold, break-away kick, learning
+  PRO_CL_DIR_GLITCH = 1u << 3,     // 20009: a one-edge DIRO change is a glitch
+  PRO_CL_THERMAL_DERATE = 1u << 4, // 20009: drive cap from 60 deg C
+  PRO_CL_BAT_ILIM = 1u << 5,       // 20009: battery soft limit (BAT_ILIM_PCT)
+  PRO_CL_VOLTAGE_FF = 1u << 6,     // 20009: voltage-compensated feedforward
+  PRO_CL_TIMER4_SCHED = 1u << 7,   // 20009: Timer4-scheduled 100 Hz loop
+  PRO_CL_LOWV_DERATE = 1u << 8,    // 20009 batch 3b: drive cap below 13.2 V per section
+};
+/* "slew|start_without_p|..." for a CL_FLAGS value */
+std::string pro_cl_flag_names(long flags);
+/* a layout with the 20008-cl features (ids 32..45): 0x012E or 0x0130 */
+bool pro_fw_layout_has_cl(long layout);
 /* layout 0x0120 (FW 20007), ids 0..31 */
 constexpr int PRO_FW_PARAM_COUNT_0120 = 32;
 extern const ProFwParamSpec PRO_FW_PARAMS_0120[PRO_FW_PARAM_COUNT_0120];
@@ -66,9 +91,9 @@ extern const ProFwParamSpec PRO_FW_PARAMS_0117[PRO_FW_PARAM_COUNT_0117];
 constexpr uint16_t PRO_FW_PARAM_LAYOUT = 0x0117;
 /* number of parameters of a layout word (reg 102); 0 = not supported */
 int pro_fw_param_count(long layout);
-/* "FW 20004..20006", "FW 20007", "FW 20008-cl"; "" for an unsupported layout */
+/* "FW 20004..20006", "FW 20007", "FW 20008-cl", "FW 20009"; "" for an unsupported layout */
 const char *pro_fw_layout_firmware(long layout);
-/* the layout that introduced id: 0x0117, 0x0120 or 0x012E; 0 for none */
+/* the layout that introduced id: 0x0117, 0x0120, 0x012E or 0x0130; 0 for none */
 long pro_fw_param_first_layout(int id);
 /* FW 20008-cl ids 32..45: the value that switches the feature off, so the
  * board runs the 20007 controller (EST_EDGES, KS_RUN_*, V_BREAK, KA, KV_HI,
@@ -278,6 +303,76 @@ struct RoverRobotics::ProFirmwareInfo {
   // "20003 (fw 2.0.3, src 601f05e6, 2026-11-19)", "10009 (1.0.9 family)", ...
   std::string summary() const;
 };
+namespace RoverRobotics {
+/*
+ * FW 20009 telemetry (BuildNO >= 20009; no CAP2 bit). Odd registers, read at
+ * slow rates; the boot record (109, 111..129) once after the board is ready.
+ * -1 = not read (or not a 20009 board). Register groups: 249..255,
+ * 101..139, 141..157.
+ */
+struct ProFw20009 {
+  bool present = false;            // a 20009 board: these registers are polled
+  // 249 / 251: lo DIRO changes (8 bit), hi one-edge glitches forgiven (7 bit)
+  long dir[2] = {-1, -1};
+  unsigned long dir_changes[2] = {0, 0};   // unwrapped since the first read
+  unsigned long dir_glitches[2] = {0, 0};
+  long kicks = -1;                 // 253: lo break-away kicks L (8 bit), hi R (7 bit)
+  unsigned long kicks_total[2] = {0, 0};
+  long fan_boot = -1;              // 255: fan start-up status (FanBoot bits)
+  long i2c2_clears = -1;           // 101: I2C2 bus clears, every cause (15 bit)
+  long i2c2_bus = -1;              // 103: line state / fan chip lost (I2c2Bus bits)
+  long i2c2_errors = -1;           // 105: NACK + collision, all jobs (15 bit)
+  long i2c2_timeouts = -1;         // 107: step timeouts, all jobs (15 bit)
+  long power_bus = -1;             // 109: power-bus path at boot (bits 0..3), buses, status
+  long name_a[5] = {-1, -1, -1, -1, -1};  // 111..119: bytes read on bus A
+  long name_b[5] = {-1, -1, -1, -1, -1};  // 121..129: bytes read on bus B
+  bool boot_record_requested = false;
+  long thermal = -1;               // 133: bits 0..10 cap, 11 enabled, 12 derating, 13 blind
+  long a3930 = -1;                 // 135: FF flags live 0..3, reference 4..7, latched 8..11, 12 sampled
+  long a3930_changes = -1;         // 137
+  long thermal_t = -1;             // 139: lo effective deg C (0xFF none), hi last hotter input
+  long bil = -1;                   // 141: soft limit: 0..10 cap, 11 enabled, 12 limiting, 13 over
+  long bil_count = -1;             // 143: soft-limit engagements (15 bit)
+  long oc_trace = -1;              // 145: lo highest OC counter since the last read, hi now
+  long oc_trace_max = -1;          // largest 145 lo read since the gate opened
+  long hook = -1;                  // 147: test hook (bit 0 unlocked, 1 pending, 2..7 injections)
+  long ff_scale = -1;              // 149: 0..11 scale x 1000, 12 enabled, 13 clamped, 14 no voltage
+  long probe[2] = {-1, -1};        // 151 / 153: tach interval probe L / R
+  long flip_reversals = -1;        // 155: flipper reversals sent to 0 first
+  long loop_samples = -1;          // 157 lo byte: controller samples in the last ~1 s (100 = none lost)
+  long fan_reg1c = -1;             // 157 bits 8..13 (batch 3c): MAX6615 reg 0x1C D0..D5 read once
+                                   //      at boot, bit 14 = read OK; -1 = not read / older build
+  // batch 3b
+  long lowv = -1;                  // 131: 0..9 cap, 10 enabled, 11 derating, 12 no voltage,
+                                   //      13 at/below floor (12.4 V), 14 at/below start (13.2 V)
+  long fan_tach = -1;              // 159: 0..7 tach (0 none/not measuring, 0xFF stalled),
+                                   //      8..11 boot s to rotation (15 never), 12 seen, 13 NOT
+                                   //      spinning, 14 tach unavailable (batch 3c; "never spun"
+                                   //      in the unreleased 3b build)
+
+  enum FanBoot : uint16_t {
+    FB_RAN = 1u << 0, FB_CHIP = 1u << 1, FB_BURST = 1u << 2, FB_PROFILE = 1u << 3,
+    FB_FAILED = 1u << 4, FB_MISMATCH = 1u << 5, FB_DUTY_SEEN = 1u << 6,
+    FB_SPIN_SEEN = 1u << 7,   // batch 3b: tach showed rotation during the burst
+    FB_LATE = 1u << 11,       // batch 3e: the late burst ran (cold start; retries now bits 8..10)
+  };
+  enum I2c2Bus : uint16_t {
+    BUS_SDA_HIGH = 1u << 0, BUS_SCL_HIGH = 1u << 1, BUS_SDA_STUCK = 1u << 2,
+    BUS_SCL_STUCK = 1u << 3, BUS_BAT_RSTART = 1u << 8, BUS_FAN_LOST = 1u << 9,
+    BUS_START_HELD = 1u << 10,
+  };
+  /* reg 109 bits 0..3 */
+  static const char *power_bus_path_name(long path);
+  /* the ASCII of the 10 bytes of one bus (byte 0 = the gauge's length byte,
+   * skipped); "" when not read */
+  static std::string name_text(const long regs[5]);
+  /* "ran|chip|burst|..." */
+  static std::string fan_boot_names(long v);
+  /* add the change of an 8-bit (or 7-bit) wrapping counter to total */
+  static void unwrap(long prev, long now, int bits, unsigned long &total);
+};
+}  // namespace RoverRobotics
+
 /*
  * What the driver knows about a board with the FW 20004 register set (reg 84
  * bit 14: reg 100 implemented). The board answers zeros for status and
@@ -453,7 +548,13 @@ struct RoverRobotics::ProBoardInfo {
   /* reg 247: edge intervals the speed estimate averaged in the last 10 ms
    * sample, lo left, hi right (0 = no reading or EST_EDGES 0); -1 = not read */
   long est_used = -1;
-  /* the configuration this board gets (only a 0x012E board can run 20007) */
+  /* FW 20009 3d: reg 247 bits 3..7 of each byte = speed-plausibility
+   * rejections since boot (5 bit, wraps); est_used keeps only bits 0..2 of each
+   * byte (intervals, 0..7). -1 = not read / older firmware */
+  long est_rejects[2] = {-1, -1};
+  /* ---- FW 20009 ---- */
+  ProFw20009 fw9;
+  /* the configuration this board gets (only a 0x012E / 0x0130 board can run 20007) */
   ProFwProfile fw_profile = PRO_FW_PROFILE_CONFIGURED;
   /* firmware_closed_loop bytes per m/s in use: 50, or 140850 / SP_SCALE when
    * the mapping follows the board's SP_SCALE (set_closed_loop_matched) */
@@ -1019,6 +1120,13 @@ class RoverRobotics::ProProtocolObject
   const double THERMAL_HZ_ = 1.0;          // 215..221 (20007)
   const double OC_STATE_HZ_ = 5.0;         // 243 (20007)
   const double EST_USED_HZ_ = 2.0;         // 247 (20008-cl)
+  const double FW9_HZ_ = 1.0;              // 20009: 103, 133, 141, 147, 249..253
+  const double FW9_SLOW_HZ_ = 0.5;         // 20009: the other counters
+  const double FW9_FAN_BOOT_HZ_ = 0.2;     // 255 (changes only at boot)
+  /* a FW 20009 board (BuildNO 20009..29999 on an applicable board) */
+  bool fw9_board() const;
+  /* store a 20009 register; false if reg is not one */
+  bool board_store_fw9(uint8_t reg, long v, bool unsupported);
   const double OC_SLOW_HZ_ = 1.0;          // 225, 239, 241 (20007); 223..237 on a new trip
   ProBoardInfo board_;
   std::deque<BoardOp> board_ops_;
@@ -1219,6 +1327,33 @@ class RoverRobotics::ProProtocolObject
     FW_OC_BACKOFF = 243,
     FW_SPEED_SHIFT = 245,
     FW_EST_USED = 247,        // 20008-cl: intervals averaged, lo L, hi R
+    // 20009 (BuildNO >= 20009): odd registers, see ProFw20009
+    FW9_I2C2_CLEARS = 101,
+    FW9_I2C2_BUS = 103,
+    FW9_I2C2_ERRORS = 105,
+    FW9_I2C2_TIMEOUTS = 107,
+    FW9_POWER_BUS = 109,
+    FW9_NAME_A = 111,         // ..119
+    FW9_NAME_B = 121,         // ..129
+    FW9_THERMAL = 133,
+    FW9_A3930 = 135,
+    FW9_A3930_CHANGES = 137,
+    FW9_THERMAL_T = 139,
+    FW9_BIL = 141,
+    FW9_BIL_COUNT = 143,
+    FW9_OC_TRACE = 145,       // lo clears on read
+    FW9_HOOK = 147,
+    FW9_FF_SCALE = 149,
+    FW9_PROBE_L = 151,
+    FW9_PROBE_R = 153,
+    FW9_FLIP_REVERSALS = 155,
+    FW9_LOOP_SAMPLES = 157,
+    FW9_LOWV = 131,           // batch 3b
+    FW9_FAN_TACH = 159,       // batch 3b
+    FW9_DIR_L = 249,
+    FW9_DIR_R = 251,
+    FW9_KICKS = 253,
+    FW9_FAN_BOOT = 255,
     // implemented by no build: 0x8000 on 20003+, the previous reply's data
     // on the legacy builds
     REG_PROBE_UNUSED = 1

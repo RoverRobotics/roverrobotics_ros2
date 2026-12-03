@@ -211,7 +211,8 @@ class RobotDriver : public rclcpp::Node {
   static bool parse_pro_control_mode(const std::string &name, ProControlMode &mode);
   void setup_pro_fw_params();
   void setup_fw_layout_params(const std::map<std::string, rclcpp::ParameterValue> &given,
-                              const std::array<long, PRO_FW_PARAM_COUNT> &default_012e);
+                              const std::array<long, PRO_FW_PARAM_COUNT> &default_012e,
+                              const std::array<long, PRO_FW_PARAM_COUNT> &default_0130);
   void reflect_fw_targets(const ProBoardInfo &b);
   static std::string fw_profile_text(const rclcpp::ParameterValue &v);
   bool fw_reflect_pending_ = false;  // fw.* to be set from the board's targets

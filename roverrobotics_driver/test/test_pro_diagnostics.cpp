@@ -858,3 +858,213 @@ TEST(ProDiagnostics, BatteryPercentageSourceIsReported) {
   EXPECT_EQ(val(es["battery"], "percentage_source"), "smbus_soc_a");
   EXPECT_EQ(val(es["battery"], "soc_b_pct"), "");
 }
+
+// ---- FW 20009 ----
+
+namespace {
+
+ProDiagInput healthy_20009() {
+  ProDiagInput in = healthy();
+  in.fw.build_no = 20009;
+  ProBoardInfo &b = in.board;
+  b.caps2 = 0x3FFF;
+  b.layout = 0x0130;
+  b.param_count = 48;
+  for (int i = 0; i < PRO_FW_PARAM_COUNT; i++) b.value[i] = RoverRobotics::PRO_FW_PARAMS[i].def;
+  RoverRobotics::ProFw20009 &f = b.fw9;
+  f.present = true;
+  f.dir[0] = f.dir[1] = 0;
+  f.kicks = 0;
+  f.fan_boot = 0x210F;          // ran, chip, burst, profile; 1 retry
+  f.i2c2_clears = 0;
+  f.i2c2_bus = 0x0003;          // both lines high
+  f.i2c2_errors = 0;
+  f.i2c2_timeouts = 0;
+  f.power_bus = 0x0015;         // BT-70791C on bus A
+  const char *name = "\x09" "BT-70791C";
+  for (int i = 0; i < 5; i++) {
+    f.name_a[i] = static_cast<uint8_t>(name[2 * i]) | (static_cast<uint8_t>(name[2 * i + 1]) << 8);
+    f.name_b[i] = 0;
+  }
+  f.thermal = 0;                // derate off
+  f.thermal_t = 0x1F1F;
+  f.a3930 = 0x1000;             // sampled, nothing changed
+  f.a3930_changes = 0;
+  f.bil = 0;
+  f.bil_count = 0;
+  f.oc_trace = 0;
+  f.oc_trace_max = 0;
+  f.hook = 0;
+  f.ff_scale = 1000;
+  f.probe[0] = f.probe[1] = 0;
+  f.flip_reversals = 0;
+  f.loop_samples = 100;
+  f.lowv = 1000;                // batch 3b: derate off, voltage ok
+  f.fan_tach = 0x1314;          // batch 3b: tach 0x14, rotation 3 s into the boot burst
+  return in;
+}
+
+}  // namespace
+
+TEST(ProDiagnostics, Fw20009HealthyIsOkWithTheNewKeys) {
+  const Entries es = once(healthy_20009());
+  for (const auto &kv : es) {
+    if (kv.first == "teleop" || kv.first == "polling" || kv.first == "odometry") continue;
+    EXPECT_NE(kv.second.level, ERROR) << kv.first << ": " << kv.second.message;
+  }
+  EXPECT_EQ(es.at("thermal").level, OK) << es.at("thermal").message;
+  EXPECT_EQ(es.at("battery").level, OK) << es.at("battery").message;
+  EXPECT_EQ(val(es.at("thermal"), "fan_startup"), "ran|chip|burst|profile");
+  EXPECT_EQ(val(es.at("thermal"), "fan_startup_retries"), "1");
+  EXPECT_EQ(val(es.at("thermal"), "fan_late_burst"), "not run");
+  EXPECT_EQ(val(es.at("battery"), "boot_power_bus_path"), "BT-70791C");
+  EXPECT_EQ(val(es.at("battery"), "boot_battery_name_a"), "BT-70791C");
+  EXPECT_EQ(val(es.at("battery"), "test_hook"), "locked");
+  EXPECT_EQ(val(es.at("controller"), "cl_flags_bits"), "slew_integration|start_without_p");
+  EXPECT_EQ(val(es.at("controller"), "loop_samples_per_s"), "100");
+  EXPECT_EQ(val(es.at("drive_left"), "diro_changes"), "0");
+  EXPECT_EQ(val(es.at("drive_right"), "breakaway_kicks"), "0");
+  EXPECT_EQ(val(es.at("battery"), "lowv_derate"), "off");
+  EXPECT_EQ(val(es.at("battery"), "lowv_state"), "ok");
+  EXPECT_EQ(val(es.at("thermal"), "fan_rotation"), "spinning");
+  EXPECT_EQ(val(es.at("thermal"), "fan_boot_rotation_s"), "3");
+  expect_actions(es);
+}
+
+TEST(ProDiagnostics, Fw20009LowVoltageDerate) {
+  ProDiagInput in = healthy_20009();
+  in.board.fw9.lowv = (1 << 10) | (1 << 11) | (1 << 14) | 700;  // enabled, derating, below 13.2 V
+  Entries es = once(in);
+  EXPECT_STATUS(es.at("battery"), WARN, "drive capped at 700 (low-voltage derate)");
+  EXPECT_EQ(val(es.at("battery"), "lowv_derate"), "derating");
+  EXPECT_EQ(val(es.at("battery"), "lowv_cap_duty"), "700");
+  in.board.fw9.lowv = (1 << 13) | (1 << 14) | 1000;  // off, but below the floor
+  es = once(in);
+  EXPECT_STATUS(es.at("battery"), WARN, "low battery (below 12.4 V per section)");
+  EXPECT_EQ(val(es.at("battery"), "lowv_state"), "below_floor");
+  expect_actions(es);
+}
+
+TEST(ProDiagnostics, Fw20009FanRotation) {
+  ProDiagInput in = healthy_20009();
+  in.board.fw9.fan_tach = 0x1000 | 0x2000 | 0x0F00 | 0xFF;  // seen once, now NOT spinning
+  Entries es = once(in);
+  EXPECT_STATUS(es.at("thermal"), ERROR, "fan NOT spinning");
+  EXPECT_EQ(val(es.at("thermal"), "fan_rotation"), "NOT_SPINNING");
+  in.board.fw9.fan_tach = 0x4000 | 0x0F00 | 0xFF;           // batch 3c: tach unavailable (robot case)
+  es = once(in);
+  EXPECT_EQ(es.at("thermal").level, OK) << es.at("thermal").message;   // not a fault
+  EXPECT_NE(es.at("thermal").message.find("fan speed reading unavailable"), std::string::npos)
+      << es.at("thermal").message;
+  EXPECT_EQ(val(es.at("thermal"), "fan_rotation"), "tach_unavailable");
+  EXPECT_EQ(val(es.at("thermal"), "fan_boot_rotation_s"), "");
+  in.board.fw9.fan_tach = 0x0F00;                           // tach 0: not measuring
+  es = once(in);
+  EXPECT_EQ(es.at("thermal").level, OK) << es.at("thermal").message;
+  EXPECT_EQ(val(es.at("thermal"), "fan_rotation"), "unknown");
+  EXPECT_EQ(val(es.at("thermal"), "fan_boot_rotation_s"), "");
+  expect_actions(es);
+  // batch 3c: MAX6615 reg 0x1C shown raw (D0..D5), empty when not read
+  EXPECT_EQ(val(es.at("thermal"), "fan_chip_reg1c"), "");
+  in.board.fw9.fan_reg1c = 0x30;
+  es = once(in);
+  EXPECT_EQ(val(es.at("thermal"), "fan_chip_reg1c"), "0x30");
+}
+
+TEST(ProDiagnostics, Fw20009NewKeysAbsentOnOlderFirmware) {
+  const Entries es = once(healthy());
+  EXPECT_EQ(val(es.at("thermal"), "fan_startup"), "<missing>");
+  EXPECT_EQ(val(es.at("drive_left"), "diro_changes"), "<missing>");
+  EXPECT_EQ(val(es.at("battery"), "boot_power_bus_path"), "<missing>");
+}
+
+TEST(ProDiagnostics, Fw20009FanStartupFailedAndFanChipLost) {
+  ProDiagInput in = healthy_20009();
+  in.board.fw9.fan_boot = 0x0013;  // ran, chip, FAILED
+  Entries es = once(in);
+  EXPECT_STATUS(es.at("thermal"), ERROR, "fan start-up failed");
+  in = healthy_20009();
+  in.board.fw9.fan_boot = 0x002F;  // MISMATCH
+  es = once(in);
+  EXPECT_STATUS(es.at("thermal"), WARN, "read back differently");
+  in = healthy_20009();
+  in.board.fw9.i2c2_bus = 0x0200 | 0x0004;  // fan chip lost, SDA stuck
+  es = once(in);
+  EXPECT_STATUS(es.at("thermal"), ERROR, "fan controller unreachable");
+  EXPECT_TRUE(es.at("thermal").has(WARN, "SDA line still low"));
+  expect_actions(es);
+}
+
+TEST(ProDiagnostics, Fw20009ThermalDerate) {
+  ProDiagInput in = healthy_20009();
+  in.board.fw9.thermal = (1 << 11) | (1 << 12) | 750;
+  in.board.fw9.thermal_t = 0x4040;  // 64 deg C
+  Entries es = once(in);
+  EXPECT_STATUS(es.at("thermal"), WARN, "drive power limited to 75 % (board 64 deg C)");
+  in.board.fw9.thermal = (1 << 11) | (1 << 13) | 750;
+  es = once(in);
+  EXPECT_STATUS(es.at("thermal"), ERROR, "thermal derate blind");
+}
+
+TEST(ProDiagnostics, Fw20009BatteryBootSoftLimitAndTestHook) {
+  ProDiagInput in = healthy_20009();
+  in.board.fw9.power_bus = 0x0007;  // unknown battery
+  Entries es = once(in);
+  EXPECT_STATUS(es.at("battery"), WARN, "battery not recognised at boot");
+  in = healthy_20009();
+  in.board.fw9.bil = (1 << 11) | (1 << 12) | 410;
+  in.board.fw9.oc_trace_max = 9;
+  es = once(in);
+  EXPECT_TRUE(es.at("battery").has(WARN, "soft limit active (drive capped at 410)"));
+  EXPECT_TRUE(es.at("battery").has(WARN, "close to a battery trip"));
+  EXPECT_EQ(val(es.at("battery"), "soft_limit"), "limiting");
+  in = healthy_20009();
+  in.board.fw9.hook = 1 | (2 << 2);  // unlocked, 2 injections
+  in.board.oc_trips = 1;
+  in.board.oc_context_valid = true;
+  in.board.oc_last = 0x0002;  // drive mode 2, neither side over the level
+  es = once(in);
+  EXPECT_TRUE(es.at("battery").has(WARN, "test hook UNLOCKED"));
+  EXPECT_TRUE(es.at("battery").has(WARN, "injected by the test hook"));
+  EXPECT_EQ(val(es.at("battery"), "last_trip_injected"), "true");
+  EXPECT_EQ(val(es.at("battery"), "test_hook_injections"), "2");
+  expect_actions(es);
+}
+
+TEST(ProDiagnostics, Fw20009ControllerA3930VoltageFfAndLoopRate) {
+  ProDiagInput in = healthy_20009();
+  in.board.fw9.a3930 = 0x1000 | 0x0400;  // M2 FF1 left its reference
+  in.board.fw9.ff_scale = (1 << 12) | (1 << 13) | 1250;  // enabled, clamped
+  in.board.value[45] = 3 | RoverRobotics::PRO_CL_TIMER4_SCHED;
+  in.board.fw9.loop_samples = 90;
+  const Entries es = once(in);
+  const ProDiagEntry &c = es.at("controller");
+  EXPECT_TRUE(c.has(WARN, "motor driver fault flag changed (M2)"));
+  EXPECT_TRUE(c.has(WARN, "voltage feedforward scale clamped"));
+  EXPECT_TRUE(c.has(WARN, "ran 90 of 100 samples"));
+  EXPECT_EQ(val(c, "ff_voltage_scale"), "1.250");
+  expect_actions(es);
+}
+
+TEST(ProDiagnostics, Fw20009DiroRateWarnsOnlyWhenConfigured) {
+  ProDiagnostics d;
+  ProDiagInput in = healthy_20009();
+  for (int k = 0; k <= 5; k++) {
+    in.now_s = 100.0 + k;
+    in.board.fw9.dir_changes[0] = 50ul * k;  // 50 per second
+    run(d, in);
+  }
+  Entries es = run(d, in);
+  EXPECT_EQ(val(es.at("drive_left"), "diro_changes_per_s"), "50.0");
+  EXPECT_FALSE(es.at("drive_left").has(WARN, "direction changes per second"));
+  ProDiagnostics d2;
+  ProDiagConfig c;
+  c.fw9_diro_warn_hz = 20.0;
+  d2.set_config(c);
+  for (int k = 0; k <= 5; k++) {
+    in.now_s = 100.0 + k;
+    in.board.fw9.dir_changes[0] = 50ul * k;
+    es = run(d2, in);
+  }
+  EXPECT_TRUE(es.at("drive_left").has(WARN, "direction changes per second"));
+}

@@ -26,8 +26,12 @@ using RoverRobotics::PRO_FW_PARAM_COUNT_0117;
 using RoverRobotics::PRO_FW_PARAMS_0117;
 using RoverRobotics::PRO_FW_PARAM_COUNT_0120;
 using RoverRobotics::PRO_FW_PARAMS_0120;  // the 20007 table
-// the 20008-cl table (layout 0x012E)
-const RoverRobotics::ProFwParamSpec *const PRO_FW_PARAMS_012E = RoverRobotics::PRO_FW_PARAMS;
+using RoverRobotics::PRO_FW_PARAMS_012E;   // the 20008-cl table (layout 0x012E)
+using RoverRobotics::PRO_FW_PARAM_COUNT_012E;
+// the newest spec of an id (0x012E for ids 0..45, 0x0130 above)
+const RoverRobotics::ProFwParamSpec &newest_012e(int id);
+// the 20009 table (layout 0x0130), the newest
+const RoverRobotics::ProFwParamSpec *const PRO_FW_PARAMS_0130 = RoverRobotics::PRO_FW_PARAMS;
 using RoverRobotics::ProBoardInfo;
 using RoverRobotics::ProControlMode;
 using RoverRobotics::ProFwResult;
@@ -183,6 +187,9 @@ struct FakeFirmware {
   // with (0 = this one); a 0x0117 / 0x0120 table loads as MIGRATED with the
   // new ids at their defaults and a stored KP 150 as 250
   uint16_t stored_layout = 0;
+  // FW 20009 (build >= 20009, layout 0x0130): odd regs 101..157 and 249..255,
+  // served once booted; 145 lo clears when read
+  std::map<uint8_t, uint16_t> regs9;
   // FW 20007+: regs 34/36, the battery A (I2C2) / B (I2C3) SMBus SOC, %
   uint16_t soc_a = 97;
   uint16_t soc_b = 100;
@@ -332,6 +339,11 @@ class FakeBoard {
     soc_[0] = a;
     soc_[1] = b;
   }
+  // FW 20009 registers (101..157, 249..255)
+  void set_reg9(uint8_t reg, uint16_t v) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    regs9_[reg] = v;
+  }
   // FW 20007 registers 201..243 (239/241 clear when read)
   void set_reg7(uint8_t reg, uint16_t v) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -421,12 +433,14 @@ class FakeBoard {
 
   // ---- FW 20004/20005 model; the caller holds mutex_ ----
   const RoverRobotics::ProFwParamSpec &spec(int id) const {
-    return firmware_.layout == 0x012E   ? PRO_FW_PARAMS_012E[id]
+    return firmware_.layout == 0x0130   ? PRO_FW_PARAMS_0130[id]
+           : firmware_.layout == 0x012E ? PRO_FW_PARAMS_012E[id]
            : firmware_.layout == 0x0120 ? PRO_FW_PARAMS_0120[id]
                                         : PRO_FW_PARAMS_0117[id];
   }
   int count() const {
-    return firmware_.layout == 0x012E   ? PRO_FW_PARAM_COUNT
+    return firmware_.layout == 0x0130   ? PRO_FW_PARAM_COUNT
+           : firmware_.layout == 0x012E ? PRO_FW_PARAM_COUNT_012E
            : firmware_.layout == 0x0120 ? PRO_FW_PARAM_COUNT_0120
                                         : PRO_FW_PARAM_COUNT_0117;
   }
@@ -444,16 +458,19 @@ class FakeBoard {
     regs7_[219] = 31;
     regs7_[221] = 0x001D;   // automatic, both temperatures and the duty valid
     regs7_[227] = 0x7FFF;   // no trip yet
+    regs9_ = firmware_.regs9;
     soc_[0] = firmware_.soc_a;
     soc_[1] = firmware_.soc_b;
     pstatus_ = firmware_.status;
     if (!firmware_.stored.empty()) {
       for (const auto &kv : firmware_.stored) pv_[kv.first] = kv.second;
       pstatus_ = 0x0001;  // LOADED
-      const bool migrated = firmware_.layout == 0x012E && firmware_.stored_layout != 0 &&
-                            firmware_.stored_layout != 0x012E;
+      const bool cl = firmware_.layout == 0x012E || firmware_.layout == 0x0130;
+      const bool migrated = cl && firmware_.stored_layout != 0 &&
+                            firmware_.stored_layout != firmware_.layout;
       if (migrated) {
-        if (pv_[0] == 150) pv_[0] = 250;  // the old KP default goes with the old estimate
+        // the old KP default goes with the old estimate (a 0x012E table keeps its KP)
+        if (pv_[0] == 150 && firmware_.stored_layout != 0x012E) pv_[0] = 250;
         pstatus_ = 0x0221;                // LOADED | DIRTY | MIGRATED
       }
     }
@@ -629,6 +646,13 @@ class FakeBoard {
       value = soc_[reg == 36];
       return true;
     }
+    const bool r9 = reg % 2 == 1 && ((reg >= 101 && reg <= 159) || reg >= 249);   // 3b: 131, 159
+    if (firmware_.build >= 20009 && r9) {
+      const auto it = regs9_.find(reg);
+      value = it == regs9_.end() ? 0 : it->second;
+      if (reg == 145 && it != regs9_.end()) it->second &= 0xFF00;  // lo clears
+      return true;
+    }
     const uint16_t latch = (regs7_[243] & 0xFF) == 3 ? 0x4000 : 0;
     switch (reg) {
       case 2: value = s16(meas_l / 2); return true;  // regs 2/4 = ERPM / 2
@@ -721,6 +745,7 @@ class FakeBoard {
   // FW 20004/20005 board state
   std::array<uint16_t, PRO_FW_PARAM_COUNT> pv_{};
   std::map<uint8_t, uint16_t> regs7_;
+  std::map<uint8_t, uint16_t> regs9_;
   uint16_t soc_[2] = {0, 0};
   uint16_t pstatus_ = 0;
   uint8_t sel_ = 0, hi_ = 0, seq_ = 0;
@@ -1593,12 +1618,16 @@ bool wait_board_ready(ProProtocolObject &pro, std::chrono::milliseconds timeout,
 
 // the firmware defaults of a 20004..20006 board (ids 23..45: the 20007 and
 // 20008-cl defaults, which such a board never sees)
+const RoverRobotics::ProFwParamSpec &newest_012e(int id) {
+  return id < PRO_FW_PARAM_COUNT_012E ? PRO_FW_PARAMS_012E[id] : PRO_FW_PARAMS_0130[id];
+}
+
 std::array<long, PRO_FW_PARAM_COUNT> default_targets() {
   std::array<long, PRO_FW_PARAM_COUNT> t{};
   for (int i = 0; i < PRO_FW_PARAM_COUNT; i++) {
     t[i] = i < PRO_FW_PARAM_COUNT_0117   ? PRO_FW_PARAMS_0117[i].def
            : i < PRO_FW_PARAM_COUNT_0120 ? PRO_FW_PARAMS_0120[i].def
-                                         : PRO_FW_PARAMS_012E[i].def;
+                                         : newest_012e(i).def;
   }
   return t;
 }
@@ -2804,7 +2833,7 @@ FakeFirmware firmware_20007(int boot_ms = 0) {
 std::array<long, PRO_FW_PARAM_COUNT> targets_20007() {
   std::array<long, PRO_FW_PARAM_COUNT> t{};
   for (int i = 0; i < PRO_FW_PARAM_COUNT; i++) {
-    t[i] = i < PRO_FW_PARAM_COUNT_0120 ? PRO_FW_PARAMS_0120[i].def : PRO_FW_PARAMS_012E[i].def;
+    t[i] = i < PRO_FW_PARAM_COUNT_0120 ? PRO_FW_PARAMS_0120[i].def : newest_012e(i).def;
   }
   return t;
 }
@@ -2812,7 +2841,7 @@ std::array<long, PRO_FW_PARAM_COUNT> targets_20007() {
 // what the driver sends without allow_firmware_protection_params
 std::array<long, PRO_FW_PARAM_COUNT> without_protection(std::array<long, PRO_FW_PARAM_COUNT> t) {
   for (int i = 0; i < PRO_FW_PARAM_COUNT; i++) {
-    if (PRO_FW_PARAMS_012E[i].protection) t[i] = -1;
+    if (newest_012e(i).protection) t[i] = -1;
   }
   return t;
 }
@@ -3667,7 +3696,7 @@ TEST(ProFw20008, LayoutTablesAndRanges) {
   EXPECT_EQ(PRO_FW_PARAMS_012E[0].def, 250);
   EXPECT_EQ(PRO_FW_PARAMS_0120[0].def, 150);
   // ids 32..45: tier 1, defaults inside their bounds, an off value inside too
-  for (int id = PRO_FW_PARAM_COUNT_0120; id < PRO_FW_PARAM_COUNT; id++) {
+  for (int id = PRO_FW_PARAM_COUNT_0120; id < PRO_FW_PARAM_COUNT_012E; id++) {
     const auto &s = PRO_FW_PARAMS_012E[id];
     EXPECT_FALSE(s.protection) << id;
     EXPECT_GE(s.def, s.min) << id;
@@ -4121,4 +4150,201 @@ TEST(ProFw20007, BatterySocAndI2c2BusStuckEndToEnd) {
   p = soc.update(t + 3, b, 42.0);
   EXPECT_EQ(p.source, "voltage_reg24");
   EXPECT_DOUBLE_EQ(p.percent, 42.0);
+}
+
+// ---- FW 20009: layout 0x0130, ids 46..47, TACH_FAULT_U 400, CL_FLAGS 0..255,
+// the 20009 telemetry registers ----
+
+namespace {
+
+FakeFirmware firmware_20009(int boot_ms = 0) {
+  FakeFirmware fw = firmware_2000x(20009, boot_ms);
+  fw.caps2 = 0x3FFF;
+  fw.layout = 0x0130;
+  fw.speed_shift = 2;
+  // fan start-up ran, chip answered, burst, profile read back; 1 retry, 200 ms wait
+  fw.regs9[255] = 0x210F;
+  // power bus: path 5 (BT-70791C), matched on bus A, one name-read round
+  fw.regs9[109] = 0x0015 | (1 << 6);
+  // bus A name bytes: length 9, then "BT-70791C" (byte 2k low, 2k+1 high)
+  const char *name = "\x09" "BT-70791C";
+  for (int i = 0; i < 5; i++) {
+    fw.regs9[static_cast<uint8_t>(111 + 2 * i)] =
+        static_cast<uint16_t>(static_cast<uint8_t>(name[2 * i]) |
+                              (static_cast<uint8_t>(name[2 * i + 1]) << 8));
+  }
+  fw.regs9[149] = 0x1000 | 1000;  // voltage FF enabled, scale 1.000
+  fw.regs9[157] = 100;
+  fw.regs9[131] = 1000;            // batch 3b: low-voltage derate off, cap 1000, voltage ok
+  fw.regs9[159] = 0x1314;          // batch 3b: tach 0x14, rotation 3 s into the boot burst, seen
+  return fw;
+}
+
+// pro_config.yaml with the 20009 additions: fw_layout_0130 {tach_fault_u 400}
+void set_yaml_layout_values_20009(ProProtocolObject &pro) {
+  set_yaml_layout_values(pro);
+  auto l30 = no_layout_values();
+  l30[15] = 400;
+  pro.set_fw_param_layout_targets(0x0130, l30);
+}
+
+// keeps the command fresh until pred holds (the 20009 registers are 0.2..1 Hz)
+template <typename Pred>
+bool wait_board(ProProtocolObject &pro, Pred pred, std::chrono::milliseconds timeout = 12000ms) {
+  const auto end = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < end) {
+    drive(pro, 0.0, 0.0, 0.0, 100ms);
+    if (pred(pro.board_info())) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST(ProFw20009, LayoutTablesAndRanges) {
+  EXPECT_EQ(RoverRobotics::pro_fw_param_count(0x0130), 48);
+  EXPECT_EQ(RoverRobotics::pro_fw_param_count(0x012E), 46);
+  EXPECT_EQ(RoverRobotics::pro_fw_param_table(0x0130), PRO_FW_PARAMS_0130);
+  EXPECT_STREQ(RoverRobotics::pro_fw_layout_firmware(0x0130), "FW 20009");
+  EXPECT_TRUE(RoverRobotics::pro_fw_layout_has_cl(0x0130));
+  EXPECT_TRUE(RoverRobotics::pro_fw_layout_has_cl(0x012E));
+  EXPECT_FALSE(RoverRobotics::pro_fw_layout_has_cl(0x0120));
+  EXPECT_EQ(RoverRobotics::pro_fw_param_first_layout(45), 0x012E);
+  EXPECT_EQ(RoverRobotics::pro_fw_param_first_layout(46), 0x0130);
+  EXPECT_EQ(RoverRobotics::pro_fw_param_first_layout(47), 0x0130);
+  EXPECT_EQ(RoverRobotics::pro_fw_param_ros_name(46), "fw.flip_ramp");
+  EXPECT_EQ(RoverRobotics::pro_fw_param_ros_name(47), "fw_protection.bat_ilim_pct");
+  EXPECT_EQ(RoverRobotics::pro_fw_param_from_ros_name("fw_protection.bat_ilim_pct"), 47);
+  // ids 0..45 as 20008-cl except the TACH_FAULT_U default and the CL_FLAGS max
+  for (int id = 0; id < PRO_FW_PARAM_COUNT_012E; id++) {
+    EXPECT_STREQ(PRO_FW_PARAMS_0130[id].name, PRO_FW_PARAMS_012E[id].name);
+    EXPECT_EQ(PRO_FW_PARAMS_0130[id].min, PRO_FW_PARAMS_012E[id].min) << id;
+    EXPECT_EQ(PRO_FW_PARAMS_0130[id].protection, PRO_FW_PARAMS_012E[id].protection) << id;
+    if (id != 15) EXPECT_EQ(PRO_FW_PARAMS_0130[id].def, PRO_FW_PARAMS_012E[id].def) << id;
+    if (id != 45) EXPECT_EQ(PRO_FW_PARAMS_0130[id].max, PRO_FW_PARAMS_012E[id].max) << id;
+  }
+  EXPECT_EQ(PRO_FW_PARAMS_012E[15].def, 150);
+  EXPECT_EQ(PRO_FW_PARAMS_0130[15].def, 400);
+  EXPECT_EQ(PRO_FW_PARAMS_012E[45].max, 3);
+  EXPECT_EQ(PRO_FW_PARAMS_0130[45].max, 511);  // batch 3b: bit 8 low-voltage derate
+  EXPECT_EQ(PRO_FW_PARAMS_0130[46].def, 248);
+  EXPECT_FALSE(PRO_FW_PARAMS_0130[46].protection);
+  EXPECT_EQ(PRO_FW_PARAMS_0130[47].def, 80);
+  EXPECT_EQ(PRO_FW_PARAMS_0130[47].min, 50);
+  EXPECT_EQ(PRO_FW_PARAMS_0130[47].max, 95);
+  EXPECT_TRUE(PRO_FW_PARAMS_0130[47].protection);
+  long lo = 0, hi = 0;
+  RoverRobotics::pro_fw_param_range(45, lo, hi);  // the widest: 0..511
+  EXPECT_EQ(hi, 511);
+  EXPECT_EQ(RoverRobotics::pro_cl_flag_names(0x100), "lowv_derate");
+  EXPECT_EQ(RoverRobotics::pro_cl_flag_names(15), "slew_integration|start_without_p|stick|dir_glitch");
+  EXPECT_EQ(RoverRobotics::pro_cl_flag_names(0), "");
+}
+
+TEST(ProFw20009, ConfiguredTargetsGet012eThen0130Values) {
+  FakeBoard board;
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(yaml_targets());
+  set_yaml_layout_values_20009(*pro);
+  const auto t30 = pro->fw_param_configured_targets(0x0130, RoverRobotics::PRO_FW_PROFILE_CONFIGURED);
+  const auto t2e = pro->fw_param_configured_targets(0x012E, RoverRobotics::PRO_FW_PROFILE_CONFIGURED);
+  EXPECT_EQ(t30[0], 250);   // KP from fw_layout_012e
+  EXPECT_EQ(t30[8], 0);     // MEAS_ALPHA from fw_layout_012e
+  EXPECT_EQ(t30[15], 400);  // TACH_FAULT_U from fw_layout_0130
+  EXPECT_EQ(t2e[15], 150);  // a 20008-cl board keeps 150
+  EXPECT_EQ(t2e[0], 250);
+  // fw_profile 20007 on a 20009 board: every new feature off (CL_FLAGS 0)
+  const auto p7 = pro->fw_param_configured_targets(0x0130, RoverRobotics::PRO_FW_PROFILE_20007);
+  EXPECT_EQ(p7[45], 0);
+  EXPECT_EQ(p7[0], 150);
+}
+
+TEST(ProFw20009, BoardSyncsNewValuesAndReadsTheTelemetry) {
+  FakeBoard board;
+  board.set_firmware(firmware_20009());
+  auto pro = make_pro(board);
+  auto t = yaml_targets();
+  t[45] = 15;    // CL_FLAGS: stick-slip + DIRO glitch filter
+  t[46] = 300;   // FLIP_RAMP
+  pro->set_fw_param_targets(t);
+  set_yaml_layout_values_20009(*pro);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  auto b = pro->board_info();
+  EXPECT_EQ(b.layout, 0x0130);
+  EXPECT_EQ(b.param_count, 48);
+  EXPECT_TRUE(b.layout_error.empty()) << b.layout_error;
+  EXPECT_TRUE(b.fw9.present);
+  EXPECT_EQ(board.param(15), 400);
+  EXPECT_EQ(board.param(45), 15);
+  EXPECT_EQ(board.param(46), 300);
+  EXPECT_EQ(board.param(47), 80);  // protection: left to the board
+  EXPECT_EQ(b.value[45], 15);
+  // the 20009 registers are polled, the boot record read once
+  board.set_reg9(249, 0x0305);  // L: 5 DIRO changes, 3 glitches
+  board.set_reg9(253, 0x0102);  // kicks: 2 L, 1 R
+  board.set_reg9(141, (1 << 11) | 410);
+  ASSERT_TRUE(wait_board(*pro, [](const ProBoardInfo &i) {
+    return i.fw9.fan_boot == 0x210F && i.fw9.power_bus >= 0 && i.fw9.name_a[4] >= 0 &&
+           i.fw9.dir[0] == 0x0305 && i.fw9.kicks == 0x0102 && i.fw9.bil >= 0 &&
+           i.fw9.loop_samples == 100;
+  })) << "20009 registers not read";
+  b = pro->board_info();
+  EXPECT_EQ(b.fw9.power_bus & 0x0F, 5);
+  EXPECT_EQ(RoverRobotics::ProFw20009::name_text(b.fw9.name_a), "BT-70791C");
+  EXPECT_EQ(b.fw9.ff_scale & 0xFFF, 1000);
+  // the DIRO counter wraps at 8 bits: 0x05 -> 0x02 is 253 more changes
+  board.set_reg9(249, 0x0402);
+  ASSERT_TRUE(wait_board(*pro, [](const ProBoardInfo &i) { return i.fw9.dir[0] == 0x0402; }));
+  b = pro->board_info();
+  EXPECT_EQ(b.fw9.dir_changes[0], 253u);
+  EXPECT_EQ(b.fw9.dir_glitches[0], 1u);
+  EXPECT_GE(board.requests(109), 1);
+  EXPECT_GE(board.requests(255), 1);
+  EXPECT_GE(board.requests(157), 1);
+  // batch 3b: regs 131 (low-voltage derate) and 159 (fan tach)
+  ASSERT_TRUE(wait_board(*pro, [](const ProBoardInfo &i) { return i.fw9.lowv == 1000 && i.fw9.fan_tach == 0x1314; }))
+      << "regs 131/159 not read";
+  EXPECT_EQ(pro->board_info().fw9.fan_reg1c, -1) << "reg 157 hi byte 0 (3b build): 0x1C not reported";
+  // batch 3c: reg 157 hi byte = MAX6615 reg 0x1C D0..D5 (bit 14 = read OK); lo byte stays the sample count
+  board.set_reg9(157, 0x4000 | (0x2A << 8) | 99);
+  ASSERT_TRUE(wait_board(*pro, [](const ProBoardInfo &i) { return i.fw9.fan_reg1c == 0x2A; }))
+      << "reg 157 hi byte not parsed";
+  EXPECT_EQ(pro->board_info().fw9.loop_samples, 99);
+}
+
+TEST(ProFw20009, A20008BoardGetsNoNewRegistersAndKeepsItsLimits) {
+  FakeBoard board;
+  board.set_firmware(firmware_20008());
+  auto pro = make_pro(board);
+  auto t = yaml_targets();
+  t[46] = 300;  // not an id of 0x012E: never written
+  pro->set_fw_param_targets(t);
+  set_yaml_layout_values_20009(*pro);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  drive(*pro, 0.0, 0.0, 0.0, 1500ms);
+  const auto b = pro->board_info();
+  EXPECT_FALSE(b.fw9.present);
+  EXPECT_EQ(b.param_count, 46);
+  EXPECT_EQ(board.param(15), 150);  // fw_layout_0130 does not apply
+  for (uint8_t reg : {101, 109, 131, 141, 157, 159, 249, 255}) EXPECT_EQ(board.requests(reg), 0) << int(reg);
+  EXPECT_EQ(written_ids(board.frames()).count(46), 0u);
+}
+
+TEST(ProFw20009, CounterHelpers) {
+  unsigned long total = 0;
+  RoverRobotics::ProFw20009::unwrap(250, 3, 8, total);
+  EXPECT_EQ(total, 9u);
+  RoverRobotics::ProFw20009::unwrap(3, 3, 8, total);
+  EXPECT_EQ(total, 9u);
+  RoverRobotics::ProFw20009::unwrap(120, 2, 7, total);
+  EXPECT_EQ(total, 19u);
+  EXPECT_STREQ(RoverRobotics::ProFw20009::power_bus_path_name(5), "BT-70791C");
+  EXPECT_STREQ(RoverRobotics::ProFw20009::power_bus_path_name(7), "unknown battery (hybrid soft start)");
+  const long none[5] = {-1, -1, -1, -1, -1};
+  EXPECT_EQ(RoverRobotics::ProFw20009::name_text(none), "");
+  EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x0013), "ran|chip|FAILED");
+  EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x008F), "ran|chip|burst|profile|spin_seen");
+  // batch 3e: bit 11 = late burst; retries are bits 8..10 (0x0700) and are not named
+  EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x084F), "ran|chip|burst|profile|duty_seen|late_burst");
+  EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x074F), "ran|chip|burst|profile|duty_seen");
 }

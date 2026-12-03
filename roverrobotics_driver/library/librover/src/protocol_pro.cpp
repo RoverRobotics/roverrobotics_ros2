@@ -87,7 +87,7 @@ const ProFwParamSpec PRO_FW_PARAMS_0120[PRO_FW_PARAM_COUNT_0120] = {
 
 // fw_params.c fwp_meta[] of FW 20008-cl (layout 0x012E): ids 0..31 as 0x0120
 // except the KP default (150 -> 250), ids 32..45 appended
-const ProFwParamSpec PRO_FW_PARAMS[PRO_FW_PARAM_COUNT] = {
+const ProFwParamSpec PRO_FW_PARAMS_012E[PRO_FW_PARAM_COUNT_012E] = {
     {"kp", "KP", "1e-4 duty/ERPM (default 150 before FW 20008-cl)", 250, 0, 10000, false},
     {"ki", "KI", "1e-3 duty/(ERPM*s)", 60, 0, 10000, false},
     {"ks_l", "KS_L", "0.1 duty, forward", 640, 0, 3000, false},
@@ -161,17 +161,103 @@ const ProFwParamSpec PRO_FW_PARAMS[PRO_FW_PARAM_COUNT] = {
      false},
 };
 
+// fw_params.c fwp_meta[] of FW 20009 (layout 0x0130): ids 0..45 as 0x012E
+// except the TACH_FAULT_U default (150 -> 400) and CL_FLAGS 0..511 (batch 3b
+// bit 8; bounds only, the layout word is still 0x0130), ids 46..47
+// appended
+const ProFwParamSpec PRO_FW_PARAMS[PRO_FW_PARAM_COUNT] = {
+    {"kp", "KP", "1e-4 duty/ERPM (default 150 before FW 20008-cl)", 250, 0, 10000, false},
+    {"ki", "KI", "1e-3 duty/(ERPM*s)", 60, 0, 10000, false},
+    {"ks_l", "KS_L", "0.1 duty, forward", 640, 0, 3000, false},
+    {"ks_r", "KS_R", "0.1 duty, forward", 720, 0, 3000, false},
+    {"kv_l", "KV_L", "1e-5 duty/ERPM", 1843, 0, 20000, false},
+    {"kv_r", "KV_R", "1e-5 duty/ERPM", 1843, 0, 20000, false},
+    {"i_max", "I_MAX", "duty", 1000, 0, 1000, false},
+    {"u_max", "U_MAX", "duty", 1000, 0, 1000, false},
+    {"meas_alpha", "MEAS_ALPHA", "1/1000 (0 = unfiltered)", 0, 0, 950, false},
+    {"sp_accel", "SP_ACCEL", "ERPM/s (FW 20007: 2000..32000; 20004..20006 also 0 = off)",
+     20000, 2000, 32000, false},
+    {"sp_decel", "SP_DECEL", "ERPM/s (0 = unlimited; a zero command always stops at once)",
+     28000, 0, 32000, false},
+    {"sp_scale", "SP_SCALE", "0.1 ERPM per byte step (max 3000 before FW 20007)", 2817, 100,
+     5000, false},
+    {"watchdog_ms", "WATCHDOG_MS", "ms", 333, 100, 1000, true},
+    {"tach_stale_ms", "TACH_STALE_MS", "ms", 250, 50, 1000, false},
+    {"tach_fault_ms", "TACH_FAULT_MS", "ms", 500, 100, 5000, false},
+    {"tach_fault_u", "TACH_FAULT_U", "duty (default 150 before FW 20009)", 400, 20, 1000, false},
+    {"ilim_l", "ILIM_L", "motor current counts (0 = off)", 0, 0, 1023, true},
+    {"ilim_r", "ILIM_R", "motor current counts (0 = off)", 0, 0, 1023, true},
+    {"bat_oc_trip", "BAT_OC_TRIP", "battery-side current counts", 512, 200, 512, true},
+    {"flipper_min", "FLIPPER_MIN", "duty (0 = off)", 0, 0, 500, false},
+    {"lowv_warn", "LOWV_WARN", "cell ADC counts (0 = off)", 0, 0, 1023, true},
+    {"ks_l_rev", "KS_L_REV", "0.1 duty, reverse", 720, 0, 3000, false},
+    {"ks_r_rev", "KS_R_REV", "0.1 duty, reverse", 720, 0, 3000, false},
+    {"ol_ramp", "OL_RAMP", "duty/s, open-loop drive ramp (0 to full = 1000/rate s)", 660,
+     100, 2000, false},
+    {"u_slew", "U_SLEW", "duty/s, closed-loop effort rise limit above kS", 660, 100, 10000,
+     false},
+    {"oc_holdoff_ms", "OC_HOLDOFF_MS", "ms, effort 0 after a battery trip clears", 500, 100,
+     5000, true},
+    {"oc_ramp", "OC_RAMP", "duty/s, effort rise limit in the ramp-back (<= U_SLEW)", 330,
+     50, 2000, true},
+    {"oc_latch_n", "OC_LATCH_N", "battery trips within OC_WINDOW_MS that latch effort 0", 3,
+     1, 10, true},
+    {"oc_window_ms", "OC_WINDOW_MS", "ms", 10000, 1000, 30000, true},
+    {"fan_t_start", "FAN_T_START", "deg C, fan profile start (50 % duty)", 40, 25, 50, true},
+    {"fan_t_full", "FAN_T_FULL", "deg C, fan profile 100 % (used as >= start + 4)", 50, 30,
+     70, true},
+    {"fan_motion_min", "FAN_MOTION_MIN",
+     "fan duty 0..240 (240 = 100 %) while the tracks move and 5 s after, 0 = off", 120, 0,
+     240, true},
+    {"est_edges", "EST_EDGES",
+     "edge intervals averaged by the speed estimate (0 = the 20007 single period)", 6, 0, 7,
+     false},
+    {"est_win_ms", "EST_WIN_MS", "ms, longest span of the averaged intervals", 40, 5, 200,
+     false},
+    {"est_decay", "EST_DECAY",
+     "1/100 mean periods without an edge before the estimate decays (100 = the 20007 rule)",
+     150, 100, 400, false},
+    {"ks_run_l", "KS_RUN_L", "0.1 duty, left forward running friction (0 = use KS_L)", 606, 0,
+     3000, false},
+    {"ks_run_r", "KS_RUN_R", "0.1 duty, right forward running friction (0 = use KS_R)", 621,
+     0, 3000, false},
+    {"ks_run_l_rev", "KS_RUN_L_REV",
+     "0.1 duty, left reverse running friction (0 = use KS_L_REV)", 596, 0, 3000, false},
+    {"ks_run_r_rev", "KS_RUN_R_REV",
+     "0.1 duty, right reverse running friction (0 = use KS_R_REV)", 625, 0, 3000, false},
+    {"v_break", "V_BREAK",
+     "ERPM, below it the friction term blends to the break-away KS (0 = off)", 0, 0, 5000,
+     false},
+    {"ka", "KA", "1e-6 duty per ERPM/s of setpoint change (0 = off)", 900, 0, 10000, false},
+    {"kv_hi", "KV_HI", "1e-5 duty/ERPM added above V_KNEE (0 = off)", 0, 0, 2000, false},
+    {"v_knee", "V_KNEE", "ERPM, where KV_HI starts", 14000, 1000, 32000, false},
+    {"kp_lo", "KP_LO", "1e-4 duty/ERPM at V_SCHED and below (0 = KP everywhere)", 0, 0, 10000,
+     false},
+    {"v_sched", "V_SCHED", "ERPM, KP_LO up to it, KP from 2 x V_SCHED", 0, 0, 10000, false},
+    {"cl_flags", "CL_FLAGS",
+     "bit 0 slew-aware integration, 1 start without P (0 = the 20007 rules); FW 20009: "
+     "2 stick-slip hold, 3 DIRO glitch filter, 4 thermal derate, 5 battery soft limit, "
+     "6 voltage feedforward, 7 Timer4 100 Hz loop, 8 low-voltage derate",
+     3, 0, 511, false},
+    {"flip_ramp", "FLIP_RAMP", "duty/s, open-loop flipper ramp", 248, 50, 2000, false},
+    {"bat_ilim_pct", "BAT_ILIM_PCT",
+     "% of BAT_OC_TRIP, battery soft limit (used only with CL_FLAGS bit 5)", 80, 50, 95,
+     true},
+};
+
 int pro_fw_param_count(long layout) {
   if (layout == PRO_FW_PARAM_LAYOUT) return PRO_FW_PARAM_COUNT_0117;
   if (layout == PRO_FW_PARAM_LAYOUT_0120) return PRO_FW_PARAM_COUNT_0120;
-  if (layout == PRO_FW_PARAM_LAYOUT_012E) return PRO_FW_PARAM_COUNT;
+  if (layout == PRO_FW_PARAM_LAYOUT_012E) return PRO_FW_PARAM_COUNT_012E;
+  if (layout == PRO_FW_PARAM_LAYOUT_0130) return PRO_FW_PARAM_COUNT;
   return 0;
 }
 
 const ProFwParamSpec *pro_fw_param_table(long layout) {
   if (layout == PRO_FW_PARAM_LAYOUT) return PRO_FW_PARAMS_0117;
   if (layout == PRO_FW_PARAM_LAYOUT_0120) return PRO_FW_PARAMS_0120;
-  if (layout == PRO_FW_PARAM_LAYOUT_012E) return PRO_FW_PARAMS;
+  if (layout == PRO_FW_PARAM_LAYOUT_012E) return PRO_FW_PARAMS_012E;
+  if (layout == PRO_FW_PARAM_LAYOUT_0130) return PRO_FW_PARAMS;
   return nullptr;
 }
 
@@ -179,14 +265,32 @@ const char *pro_fw_layout_firmware(long layout) {
   if (layout == PRO_FW_PARAM_LAYOUT) return "FW 20004..20006";
   if (layout == PRO_FW_PARAM_LAYOUT_0120) return "FW 20007";
   if (layout == PRO_FW_PARAM_LAYOUT_012E) return "FW 20008-cl";
+  if (layout == PRO_FW_PARAM_LAYOUT_0130) return "FW 20009";
   return "";
+}
+
+bool pro_fw_layout_has_cl(long layout) {
+  return layout == PRO_FW_PARAM_LAYOUT_012E || layout == PRO_FW_PARAM_LAYOUT_0130;
+}
+
+std::string pro_cl_flag_names(long flags) {
+  static const char *const names[9] = {"slew_integration", "start_without_p", "stick",
+                                       "dir_glitch",       "thermal_derate",  "bat_ilim",
+                                       "voltage_ff",       "timer4_sched",    "lowv_derate"};
+  if (flags < 0) return "";
+  std::string out;
+  for (int i = 0; i < 9; i++) {
+    if (flags & (1L << i)) out += (out.empty() ? "" : "|") + std::string(names[i]);
+  }
+  return out;
 }
 
 long pro_fw_param_first_layout(int id) {
   if (id < 0 || id >= PRO_FW_PARAM_COUNT) return 0;
   if (id < PRO_FW_PARAM_COUNT_0117) return PRO_FW_PARAM_LAYOUT;
   if (id < PRO_FW_PARAM_COUNT_0120) return PRO_FW_PARAM_LAYOUT_0120;
-  return PRO_FW_PARAM_LAYOUT_012E;
+  if (id < PRO_FW_PARAM_COUNT_012E) return PRO_FW_PARAM_LAYOUT_012E;
+  return PRO_FW_PARAM_LAYOUT_0130;
 }
 
 long pro_fw_param_off_value(int id) {
@@ -228,6 +332,10 @@ void pro_fw_param_range(int id, long &lo, long &hi) {
   if (id < 0 || id >= PRO_FW_PARAM_COUNT) return;
   lo = PRO_FW_PARAMS[id].min;
   hi = PRO_FW_PARAMS[id].max;
+  if (id < PRO_FW_PARAM_COUNT_012E) {
+    lo = std::min<long>(lo, PRO_FW_PARAMS_012E[id].min);
+    hi = std::max<long>(hi, PRO_FW_PARAMS_012E[id].max);
+  }
   if (id < PRO_FW_PARAM_COUNT_0120) {
     lo = std::min<long>(lo, PRO_FW_PARAMS_0120[id].min);
     hi = std::max<long>(hi, PRO_FW_PARAMS_0120[id].max);
@@ -1430,6 +1538,19 @@ void ProProtocolObject::rebuild_poll_plan() {
     }
     // 20008-cl: intervals the speed estimate averaged
     if (caps2 & ProBoardInfo::CAP2_CL_PRECISION) regs.push_back(FW_EST_USED);
+    // 20009 (BuildNO, no CAP2 bit): stick-slip, I2C2, thermal, soft-limit
+    // telemetry; the boot record (109, 111..129) is read once when ready
+    board_.fw9.present = fw9_board();
+    if (board_.fw9.present) {
+      for (uint8_t reg :
+           {FW9_I2C2_CLEARS, FW9_I2C2_BUS, FW9_I2C2_ERRORS, FW9_I2C2_TIMEOUTS, FW9_THERMAL,
+            FW9_A3930, FW9_A3930_CHANGES, FW9_THERMAL_T, FW9_BIL, FW9_BIL_COUNT, FW9_OC_TRACE,
+            FW9_HOOK, FW9_FF_SCALE, FW9_PROBE_L, FW9_PROBE_R, FW9_FLIP_REVERSALS,
+            FW9_LOOP_SAMPLES, FW9_DIR_L, FW9_DIR_R, FW9_KICKS, FW9_FAN_BOOT, FW9_LOWV,
+            FW9_FAN_TACH}) {
+        regs.push_back(reg);
+      }
+    }
     // 20007+: battery A/B SMBus SOC (reg 34 is live from 20007, the I2C2
     // jobs); BatteryState uses them instead of the reg 24 voltage when valid
     if (caps2 & ProBoardInfo::CAP2_I2C2_FAN) {
@@ -2019,6 +2140,16 @@ void ProProtocolObject::board_store(uint8_t reg, uint16_t value,
       if (ready && v != ProBoardInfo::BOOT_STAGE_READY) {
         board_lost(strf("board restarted (boot stage reg 154 = 0x%04lx)", v));
       }
+      // 20009: the boot record (power-bus path, battery name bytes), once
+      if (v == ProBoardInfo::BOOT_STAGE_READY && board_.fw9.present &&
+          !board_.fw9.boot_record_requested) {
+        board_.fw9.boot_record_requested = true;
+        poll_.read_soon(FW9_POWER_BUS);
+        for (int i = 0; i < 5; i++) {
+          poll_.read_soon(static_cast<uint8_t>(FW9_NAME_A + 2 * i));
+          poll_.read_soon(static_cast<uint8_t>(FW9_NAME_B + 2 * i));
+        }
+      }
       return;
     case FW_FLIPPER_OFFSET:
       board_.flipper_offset = v;
@@ -2097,11 +2228,22 @@ void ProProtocolObject::board_store(uint8_t reg, uint16_t value,
       board_apply_speed_shift();
       return;
     case FW_EST_USED:
-      board_.est_used = unsupported ? -1 : v;
+      if (unsupported) {
+        board_.est_used = -1;
+        board_.est_rejects[0] = board_.est_rejects[1] = -1;
+      } else {
+        // intervals are 0..7 (bits 0..2 of each byte); FW 20009 3d puts the
+        // speed-plausibility rejection count in bits 3..7
+        board_.est_used = v & 0x0707;
+        const bool fw9 = fw9_board();
+        board_.est_rejects[0] = fw9 ? (v >> 3) & 0x1F : -1;
+        board_.est_rejects[1] = fw9 ? (v >> 11) & 0x1F : -1;
+      }
       return;
     default:
       break;
   }
+  if (board_.fw9.present && board_store_fw9(reg, v, unsupported)) return;
   if (reg >= FW_I2C2_JOB_BASE && reg < FW_I2C2_JOB_BASE + 2 * ProBoardInfo::I2C2_JOBS &&
       reg % 2 == 1) {
     board_.i2c2_job[(reg - FW_I2C2_JOB_BASE) / 2] = unsupported ? -1 : v;
@@ -2180,6 +2322,140 @@ void ProProtocolObject::board_rates() {
     poll_.set_register_rate(reg, OC_SLOW_HZ_);
   }
   poll_.set_register_rate(FW_EST_USED, EST_USED_HZ_);
+  for (uint8_t reg : {FW9_I2C2_BUS, FW9_THERMAL, FW9_BIL, FW9_HOOK, FW9_DIR_L, FW9_DIR_R,
+                      FW9_KICKS, FW9_LOWV, FW9_FAN_TACH}) {
+    poll_.set_register_rate(reg, FW9_HZ_);
+  }
+  // 145 lo clears on read: a fixed rate, the host keeps the maximum
+  for (uint8_t reg : {FW9_I2C2_CLEARS, FW9_I2C2_ERRORS, FW9_I2C2_TIMEOUTS, FW9_A3930,
+                      FW9_A3930_CHANGES, FW9_THERMAL_T, FW9_BIL_COUNT, FW9_OC_TRACE,
+                      FW9_FF_SCALE, FW9_PROBE_L, FW9_PROBE_R, FW9_FLIP_REVERSALS,
+                      FW9_LOOP_SAMPLES}) {
+    poll_.set_register_rate(reg, FW9_SLOW_HZ_);
+  }
+  poll_.set_register_rate(FW9_FAN_BOOT, FW9_FAN_BOOT_HZ_);
+}
+
+bool ProProtocolObject::fw9_board() const {
+  return board_.applicable && fw_.build_no >= 20009 && fw_.build_no <= 29999;
+}
+
+bool ProProtocolObject::board_store_fw9(uint8_t reg, long v, bool unsupported) {
+  ProFw20009 &f = board_.fw9;
+  const long val = unsupported ? -1 : v;
+  if (reg >= FW9_NAME_A && reg <= FW9_NAME_A + 8 && reg % 2 == 1) {
+    f.name_a[(reg - FW9_NAME_A) / 2] = val;
+    return true;
+  }
+  if (reg >= FW9_NAME_B && reg <= FW9_NAME_B + 8 && reg % 2 == 1) {
+    f.name_b[(reg - FW9_NAME_B) / 2] = val;
+    return true;
+  }
+  switch (reg) {
+    case FW9_I2C2_CLEARS: f.i2c2_clears = val; return true;
+    case FW9_I2C2_BUS: f.i2c2_bus = val; return true;
+    case FW9_I2C2_ERRORS: f.i2c2_errors = val; return true;
+    case FW9_I2C2_TIMEOUTS: f.i2c2_timeouts = val; return true;
+    case FW9_POWER_BUS: f.power_bus = val; return true;
+    case FW9_THERMAL: f.thermal = val; return true;
+    case FW9_A3930: f.a3930 = val; return true;
+    case FW9_A3930_CHANGES: f.a3930_changes = val; return true;
+    case FW9_THERMAL_T: f.thermal_t = val; return true;
+    case FW9_BIL: f.bil = val; return true;
+    case FW9_BIL_COUNT: f.bil_count = val; return true;
+    case FW9_OC_TRACE:
+      f.oc_trace = val;
+      if (val >= 0) f.oc_trace_max = std::max(f.oc_trace_max, val & 0xFF);
+      return true;
+    case FW9_HOOK: f.hook = val; return true;
+    case FW9_FF_SCALE: f.ff_scale = val; return true;
+    case FW9_PROBE_L:
+    case FW9_PROBE_R: f.probe[reg == FW9_PROBE_R] = val; return true;
+    case FW9_FLIP_REVERSALS: f.flip_reversals = val; return true;
+    case FW9_LOOP_SAMPLES:  // batch 3c: hi byte carries the MAX6615 reg 0x1C read at boot
+      f.loop_samples = val & 0xFF;
+      f.fan_reg1c = (val & 0x4000) ? ((val >> 8) & 0x3F) : -1;
+      return true;
+    case FW9_LOWV: f.lowv = val; return true;          // batch 3b
+    case FW9_FAN_TACH: f.fan_tach = val; return true;  // batch 3b
+    case FW9_DIR_L:
+    case FW9_DIR_R: {
+      const int side = reg == FW9_DIR_R;
+      if (val >= 0 && f.dir[side] >= 0) {
+        ProFw20009::unwrap(f.dir[side] & 0xFF, val & 0xFF, 8, f.dir_changes[side]);
+        ProFw20009::unwrap((f.dir[side] >> 8) & 0x7F, (val >> 8) & 0x7F, 7, f.dir_glitches[side]);
+      }
+      f.dir[side] = val;
+      return true;
+    }
+    case FW9_KICKS:
+      if (val >= 0 && f.kicks >= 0) {
+        ProFw20009::unwrap(f.kicks & 0xFF, val & 0xFF, 8, f.kicks_total[0]);
+        ProFw20009::unwrap((f.kicks >> 8) & 0x7F, (val >> 8) & 0x7F, 7, f.kicks_total[1]);
+      }
+      f.kicks = val;
+      return true;
+    case FW9_FAN_BOOT:
+      f.fan_boot = val;
+      // the boot record is read once when ready; a register-list rebuild can
+      // drop that request, so ask again (every 5 s at most) until it arrives
+      if (board_.phase == ProBoardInfo::PHASE_READY && f.boot_record_requested &&
+          (f.power_bus < 0 || f.name_b[4] < 0)) {
+        poll_.read_soon(FW9_POWER_BUS);
+        for (int i = 0; i < 5; i++) {
+          poll_.read_soon(static_cast<uint8_t>(FW9_NAME_A + 2 * i));
+          poll_.read_soon(static_cast<uint8_t>(FW9_NAME_B + 2 * i));
+        }
+      }
+      return true;
+    default:
+      return false;
+  }
+}
+
+const char *ProFw20009::power_bus_path_name(long path) {
+  switch (path) {
+    case 0: return "not run";
+    case 1: return "already on";
+    case 2: return "warm restart";
+    case 3: return "BB-2590";
+    case 4: return "BT-70791B";
+    case 5: return "BT-70791C";
+    case 6: return "ROBOTEX";
+    case 7: return "unknown battery (hybrid soft start)";
+    default: return "";
+  }
+}
+
+std::string ProFw20009::name_text(const long regs[5]) {
+  std::string out;
+  for (int i = 0; i < 5; i++) {
+    if (regs[i] < 0) return "";
+    for (int k = 0; k < 2; k++) {
+      if (i == 0 && k == 0) continue;  // the gauge's length byte
+      const int c = (regs[i] >> (8 * k)) & 0xFF;
+      if (c == 0) continue;
+      out += (c >= 32 && c < 127) ? static_cast<char>(c) : '?';
+    }
+  }
+  return out;
+}
+
+std::string ProFw20009::fan_boot_names(long v) {
+  static const char *const names[8] = {"ran", "chip", "burst", "profile", "FAILED",
+                                       "MISMATCH", "duty_seen", "spin_seen"};
+  if (v < 0) return "";
+  std::string out;
+  for (int i = 0; i < 8; i++) {
+    if (v & (1L << i)) out += (out.empty() ? "" : "|") + std::string(names[i]);
+  }
+  if (v & FB_LATE) out += (out.empty() ? "" : "|") + std::string("late_burst");   // batch 3e
+  return out;
+}
+
+void ProFw20009::unwrap(long prev, long now, int bits, unsigned long &total) {
+  const long mod = 1L << bits;
+  total += static_cast<unsigned long>(((now - prev) % mod + mod) % mod);
 }
 
 void ProProtocolObject::board_apply_speed_shift() {
@@ -2212,8 +2488,8 @@ std::array<long, PRO_FW_PARAM_COUNT> ProProtocolObject::fw_param_configured_targ
       src[id] = how;
     }
   };
-  if (profile == PRO_FW_PROFILE_20007 && layout == PRO_FW_PARAM_LAYOUT_012E) {
-    // what a 20007 board gets, with every 20008 feature off
+  if (profile == PRO_FW_PROFILE_20007 && pro_fw_layout_has_cl(layout)) {
+    // what a 20007 board gets, with every 20008 / 20009 feature off (CL_FLAGS 0)
     replace(PRO_FW_PARAM_LAYOUT_0120, ProBoardInfo::TARGET_PROFILE);
     for (int id = PRO_FW_PARAM_COUNT_0120; id < PRO_FW_PARAM_COUNT; id++) {
       const long off = pro_fw_param_off_value(id);
@@ -2224,6 +2500,9 @@ std::array<long, PRO_FW_PARAM_COUNT> ProProtocolObject::fw_param_configured_targ
     // KP: a 20007 board's target, also when it came from fw.kp
     src[0] = ProBoardInfo::TARGET_PROFILE;
   } else {
+    // a 20009 board (0x0130) runs the 20008-cl controller plus new features:
+    // it gets the fw_layout_012e values, then its own fw_layout_0130 ones
+    if (layout == PRO_FW_PARAM_LAYOUT_0130) replace(PRO_FW_PARAM_LAYOUT_012E, ProBoardInfo::TARGET_LAYOUT);
     replace(layout, ProBoardInfo::TARGET_LAYOUT);
   }
   if (source) *source = src;
@@ -2243,7 +2522,7 @@ const ProFwParamSpec &ProProtocolObject::board_spec(int id) const {
 }
 
 std::string ProProtocolObject::layout_hint(int id, long value) const {
-  if ((board_.layout == PRO_FW_PARAM_LAYOUT_0120 || board_.layout == PRO_FW_PARAM_LAYOUT_012E) &&
+  if ((board_.layout == PRO_FW_PARAM_LAYOUT_0120 || pro_fw_layout_has_cl(board_.layout)) &&
       id == 9 && value == 0) {
     return " (FW 20007 no longer accepts 0 = off for SP_ACCEL: use 2000..32000; 20000 is "
            "the firmware default and is valid on 20004..20006 too)";
@@ -2320,6 +2599,8 @@ void ProProtocolObject::board_reset() {
 }
 
 void ProProtocolObject::board_lost(const std::string &why) {
+  // 20009: a restarted board has a new boot record
+  board_.fw9.boot_record_requested = false;
   board_epoch_++;
   board_ops_.clear();
   board_read_done_ = false;
@@ -2475,10 +2756,10 @@ void ProProtocolObject::board_boot() {
           board_.param_count = 0;
           board_.layout_error = strf(
               "parameter layout 0x%04lx (reg 102) is not a supported one (0x%04x FW "
-              "20004..20006, 0x%04x FW 20007, 0x%04x FW 20008-cl): no firmware parameter "
-              "is written",
+              "20004..20006, 0x%04x FW 20007, 0x%04x FW 20008-cl, 0x%04x FW 20009): no "
+              "firmware parameter is written",
               board_.layout & 0xFFFF, PRO_FW_PARAM_LAYOUT, PRO_FW_PARAM_LAYOUT_0120,
-              PRO_FW_PARAM_LAYOUT_012E);
+              PRO_FW_PARAM_LAYOUT_012E, PRO_FW_PARAM_LAYOUT_0130);
           if (board_.mode_requested == PRO_FIRMWARE_CLOSED_LOOP) {
             board_.mode_active = PRO_OPEN_LOOP;
             board_.mode_error =
@@ -3018,27 +3299,26 @@ ProFwResult ProProtocolObject::set_fw_profile(ProFwProfile profile) {
   {
     std::lock_guard<std::mutex> lock(robotstatus_mutex_);
     const bool known = board_.applicable && board_.param_count > 0;
-    if (profile == PRO_FW_PROFILE_20007 && known &&
-        board_.layout != PRO_FW_PARAM_LAYOUT_012E) {
-      return fw_fail(strf("fw_profile 20007 runs the 20007 controller on a FW 20008-cl board "
-                          "(layout 0x%04x); this board has layout 0x%04lx (%s), which "
-                          "always gets its configured values",
-                          PRO_FW_PARAM_LAYOUT_012E, board_.layout & 0xFFFF,
-                          pro_fw_layout_firmware(board_.layout)));
+    if (profile == PRO_FW_PROFILE_20007 && known && !pro_fw_layout_has_cl(board_.layout)) {
+      return fw_fail(strf("fw_profile 20007 runs the 20007 controller on a FW 20008-cl or "
+                          "20009 board (layout 0x%04x / 0x%04x); this board has layout "
+                          "0x%04lx (%s), which always gets its configured values",
+                          PRO_FW_PARAM_LAYOUT_012E, PRO_FW_PARAM_LAYOUT_0130,
+                          board_.layout & 0xFFFF, pro_fw_layout_firmware(board_.layout)));
     }
-    if (!known || board_.layout != PRO_FW_PARAM_LAYOUT_012E ||
+    if (!known || !pro_fw_layout_has_cl(board_.layout) ||
         board_.phase != ProBoardInfo::PHASE_READY) {
       // recorded; the board gets it the next time its targets are worked out
       fw_profile_ = profile;
       targets_layout_ = -1;
-      if (board_.param_count > 0 && board_.layout == PRO_FW_PARAM_LAYOUT_012E) {
+      if (board_.param_count > 0 && pro_fw_layout_has_cl(board_.layout)) {
         board_apply_configured_targets();
       }
       ProFwResult r;
       r.ok = true;
       r.message = strf("fw_profile %s recorded; %s", what.c_str(),
                        known ? "applied when the board is ready"
-                             : "used when a FW 20008-cl board is ready");
+                             : "used when a FW 20008-cl or 20009 board is ready");
       return r;
     }
     std::string why;
