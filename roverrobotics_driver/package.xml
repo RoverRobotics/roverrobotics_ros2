@@ -25,6 +25,9 @@
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
 
+  <!-- rover_pro_doctor; the aggregator is optional (pro.launch.py diagnostics_aggregator:=true) -->
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>diagnostic_aggregator</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>

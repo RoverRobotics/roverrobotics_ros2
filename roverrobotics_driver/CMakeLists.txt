@@ -76,6 +76,11 @@ install(TARGETS
   roverrobotics_driver
   DESTINATION lib/${PROJECT_NAME})
 
+# one-screen /diagnostics summary: ros2 run roverrobotics_driver rover_pro_doctor
+install(PROGRAMS
+  scripts/rover_pro_doctor
+  DESTINATION lib/${PROJECT_NAME})
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
@@ -113,6 +118,9 @@ if(BUILD_TESTING)
   target_include_directories(test_pro_diagnostics PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/library/librover/include)
   set_source_files_properties(test/test_pro_diagnostics.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+  # rover_pro_doctor formatting, offline
+  ament_add_pytest_test(test_rover_pro_doctor test/test_rover_pro_doctor.py TIMEOUT 60
+    ENV PYTHONDONTWRITEBYTECODE=1)
 endif()
 
 ament_package()
