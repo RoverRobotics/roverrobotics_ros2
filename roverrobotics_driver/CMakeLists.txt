@@ -93,6 +93,26 @@ if(BUILD_TESTING)
 
   ament_add_pytest_test(test_configs test/test_configs.py
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+  # Rover Pro reply parser, plus the protocol against a fake board on a pty
+  ament_add_gtest(test_protocol_pro
+    test/test_protocol_pro.cpp
+    library/librover/src/protocol_pro.cpp
+    library/librover/src/comm_serial.cpp
+    library/librover/src/utils.cpp
+    TIMEOUT 300)
+  target_include_directories(test_protocol_pro PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/library/librover/include)
+  # Rover Pro /diagnostics: one fault-injection test per catalogue row
+  ament_add_gtest(test_pro_diagnostics
+    test/test_pro_diagnostics.cpp
+    library/librover/src/protocol_pro.cpp
+    library/librover/src/comm_serial.cpp
+    library/librover/src/utils.cpp
+    TIMEOUT 120)
+  target_include_directories(test_pro_diagnostics PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/library/librover/include)
+  set_source_files_properties(test/test_pro_diagnostics.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 endif()
 
 ament_package()
