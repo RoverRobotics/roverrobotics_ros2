@@ -1075,7 +1075,17 @@ void RobotDriver::publish_robot_status() {
         battery_pct_source_ = p.source;
       }
     }
-    battery_msg.voltage = robot_data_.battery1_SOC/29.94; //pro firmware reports voltage max as 970 and min as 770, hence the no. is divided by 29.94 to get the value in the actual range
+    /* reg 24 (section A) counts x 17.08 mV (430k/100k divider, 3.3 V 10-bit ADC):
+     * 959 counts = 16.38 V.  The two sections are in parallel
+     * on one bus, so this is the bus voltage.  The old "/ 29.94" gave ~32 V.
+     * Only builds whose battery1_SOC carries the reg 24 counts have a voltage;
+     * otherwise NaN (BatteryState: unknown). */
+    battery_msg.voltage = std::numeric_limits<float>::quiet_NaN();
+    if (ProProtocolObject *pro = pro_robot()) {
+      if (pro->firmware_info().battery == ProFirmwareInfo::BATTERY_REG24) {
+        battery_msg.voltage = static_cast<float>(pro_vcell_volts(static_cast<long>(robot_data_.battery1_SOC)));
+      }
+    }
     battery_msg.current = robot_data_.battery2_current;
 
     // the Pro's battery board reports pack current

@@ -4312,6 +4312,13 @@ TEST(ProFw20009, BoardSyncsNewValuesAndReadsTheTelemetry) {
   EXPECT_EQ(pro->board_info().fw9.loop_samples, 99);
 }
 
+TEST(ProFw20009, BatteryVoltageScale) {
+  // 430k/100k divider into a 3.3 V 10-bit ADC: 17.08 mV per count
+  EXPECT_NEAR(RoverRobotics::pro_vcell_volts(959), 16.38, 0.01);
+  EXPECT_NEAR(RoverRobotics::pro_vcell_volts(773), 13.20, 0.01);
+  EXPECT_NEAR(RoverRobotics::pro_vcell_volts(1024), 17.49, 0.01);
+}
+
 TEST(ProFw20009, A20008BoardGetsNoNewRegistersAndKeepsItsLimits) {
   FakeBoard board;
   board.set_firmware(firmware_20008());
