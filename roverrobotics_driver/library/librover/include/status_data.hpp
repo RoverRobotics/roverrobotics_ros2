@@ -9,6 +9,8 @@ enum MotionBlocked {
   MOTION_SOFT_ESTOP = 1,
   MOTION_VESC_STALE = 2,
   MOTION_CMD_TIMEOUT = 3,
+  // Rover Pro: firmware not identified yet, or an unknown build
+  MOTION_FIRMWARE = 4,
 };
 struct robotData {
   // Motor Infos
@@ -77,5 +79,22 @@ struct robotData {
   unsigned short int motion_blocked = 0;
   // age of the last velocity command when the loop last looked, ms
   float cmd_age_ms = 0;
+  // serial link health (Rover Pro): age of the last checksummed reply, ms
+  // (-1 = none yet), and the count of good and bad-checksum replies
+  float link_age_ms = -1;
+  unsigned long rx_valid_frames = 0;
+  unsigned long rx_bad_frames = 0;
+  // frames sent to the board (Rover Pro), each one motor bytes + one request
+  unsigned long tx_frames = 0;
+  // Rover Pro register freshness, ms since the last reply carrying data
+  // (-1 = never): the older of regs 2/4, of the flipper angle and pots, and
+  // of the battery register the firmware profile reads
+  float rpm_age_ms = -1;
+  float flipper_age_ms = -1;
+  float battery_age_ms = -1;
+  // rpm_age_ms is within rpm_stale_ms and the link is up; when false the
+  // RPM and linear/angular_vel are not a measurement of the current motion
+  bool rpm_fresh = false;
+  float rpm_stale_ms = 0;
 };
 }  // namespace RoverRobotics
