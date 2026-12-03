@@ -78,6 +78,12 @@ enum ProClFlag : uint16_t {
   PRO_CL_LOWV_DERATE = 1u << 8,    // 20009 batch 3b: drive cap below 13.2 V per section
 };
 /* "slew|start_without_p|..." for a CL_FLAGS value */
+/* Pro cell (section) voltage from regs 24/26: V_Cell -> 430k/100k
+ * divider -> 3.3 V 10-bit ADC = 17.08 mV per count (959 counts = 16.38 V).
+ * The two BB-2590/U sections run in parallel on one ~16 V bus, so this is the
+ * bus voltage, not a 2-section sum. */
+constexpr double PRO_VCELL_V_PER_COUNT = 3.3 / 1024.0 * (430.0 + 100.0) / 100.0;
+inline double pro_vcell_volts(long counts) { return counts * PRO_VCELL_V_PER_COUNT; }
 std::string pro_cl_flag_names(long flags);
 /* a layout with the 20008-cl features (ids 32..45): 0x012E or 0x0130 */
 bool pro_fw_layout_has_cl(long layout);
