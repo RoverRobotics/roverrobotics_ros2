@@ -18,6 +18,7 @@ find_package(nav_msgs REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 #find_package(diagnostic_updater REQUIRED)
 
 #include_directories(include/)
@@ -63,6 +64,7 @@ ament_target_dependencies(roverrobotics_driver
   tf2_geometry_msgs
   sensor_msgs
   diagnostic_msgs
+  std_srvs
   #diagnostic_updater
   )
 
