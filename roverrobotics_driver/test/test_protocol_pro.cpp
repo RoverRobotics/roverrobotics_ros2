@@ -1863,8 +1863,10 @@ TEST(ProFwBoardPty, SaveIsRefusedUntilAllowedThenArmedAndConfirmed) {
   EXPECT_EQ(count_cmd(board.frames(), 244, 0xA5), 3);
   EXPECT_TRUE(armed_runs_of_three(board.frames(), 244));
   EXPECT_FALSE(pro->board_info().param_status & 0x20);  // DIRTY cleared
-  // factory defaults: RAM only, and they become the targets
+  // factory defaults: RAM only, and they become the targets (the protection
+  // limits too, so only with permission)
   board.clear();
+  pro->set_allow_firmware_protection_params(true);
   r = pro->fw_factory_reset();
   EXPECT_TRUE(r.ok) << r.message;
   EXPECT_EQ(count_cmd(board.frames(), 245, 0x5A), 3);
@@ -4762,7 +4764,9 @@ std::array<long, PRO_FW_PARAM_COUNT> targets_leaving_protection() {
 }
 }  // namespace
 
-TEST(ProFwProtectionPty, FactoryResetThenRebootLeavesProtectionLimits) {
+TEST(ProFwProtectionPty, FactoryResetNeedsProtectionPermission) {
+  // the firmware's factory reset loads the default protection limits into
+  // RAM as well: a stricter saved one would be relaxed until the next reboot
   FakeBoard board;
   auto fw = firmware_2000x(20005);
   fw.stored = {{12, 500}};  // WATCHDOG_MS saved earlier by someone allowed to
@@ -4771,30 +4775,16 @@ TEST(ProFwProtectionPty, FactoryResetThenRebootLeavesProtectionLimits) {
   pro->set_fw_param_targets(targets_leaving_protection());
   ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
   ASSERT_EQ(board.param(12), 500);
-  const ProFwResult r = pro->fw_factory_reset();
-  ASSERT_TRUE(r.ok) << r.message;
-  EXPECT_EQ(board.param(12), 333) << "RAM default after the factory reset";
-  EXPECT_EQ(pro->board_info().target[12], -1) << "a protection id must not become a target";
-  EXPECT_EQ(pro->board_info().target[0], board.param(0)) << "fw.* follow the defaults";
-  const auto n = pro->board_info().ready_count;
+  const long sp0 = board.param(0);
   board.clear();
-  // a real reboot: the link drops, then the board comes back from flash
-  board.set_mode(FakeBoard::SILENT);
-  drive(*pro, 0.0, 0.0, 0.0, 600ms);
-  board.reset_board(0);
-  board.resume();
-  bool again = false;
-  for (int k = 0; k < 120 && !again; k++) {
-    drive(*pro, 0.0, 0.0, 0.0, 250ms);
-    again = wait_board_ready(*pro, 1ms, n);
-  }
-  ASSERT_TRUE(again) << "board never re-synced";
-  int wd = 0;
-  for (const auto &fr : board.frames()) {
-    if (fr.cmd == 241 && fr.reg == 12) wd++;
-  }
-  EXPECT_EQ(wd, 0) << "protection id 12 written without permission";
-  EXPECT_EQ(board.param(12), 500);
+  const ProFwResult r = pro->fw_factory_reset();
+  EXPECT_FALSE(r.ok);
+  EXPECT_NE(r.message.find("allow_firmware_protection_params"), std::string::npos)
+      << r.message;
+  EXPECT_EQ(count_cmd(board.frames(), 245), 0) << "the reset command was sent";
+  EXPECT_EQ(board.param(12), 500) << "the saved protection limit was relaxed";
+  EXPECT_EQ(board.param(0), sp0);
+  EXPECT_TRUE(pro->board_info().ready);
 }
 
 TEST(ProFwProtectionPty, AllowedProtectionFollowsTheFactoryReset) {
