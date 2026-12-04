@@ -986,9 +986,13 @@ class ProDiagnostics {
       e.add("battery_" + side + "_counts", pro_num(counts));
       e.add("battery_volts_per_count_" + side, pro_fmt("%.5f", cal.volts_per_count[i]));
     }
-    /* reg 38: the dock's charger (0xDADA = on the dock, charging) */
+    /* reg 38: the dock's charger (0xDADA = on the dock, charging). Unknown
+     * (empty) while it reads 0, the board has not read the charger yet: the
+     * same rule as BatteryState's power_supply_status */
     const long charger = d.pro_charger_state;
-    e.add("on_dock_charging", !d.pro_charger_fresh ? "" : pro_bool(charger == PRO_CHARGER_ON_DOCK));
+    e.add("on_dock_charging", !d.pro_charger_fresh || charger <= 0
+                                  ? ""
+                                  : pro_bool(charger == PRO_CHARGER_ON_DOCK));
     char raw[24] = "";
     if (charger >= 0) std::snprintf(raw, sizeof(raw), "0x%04lx", charger);
     e.add("charger_state_raw", raw);
