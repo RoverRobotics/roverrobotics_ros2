@@ -1304,18 +1304,19 @@ void RobotDriver::velocity_event_callback(
   const bool finite = std::isfinite(msg->linear.x) && std::isfinite(msg->angular.z) &&
                       (robot_type_ != "pro" || std::isfinite(msg->angular.y));
   if (!robot_data_ready()) {
-    /* Rover Pro, link down: the command is dropped, but the operator is still
-     * commanding, so it is not the silence that releases the stall and e-stop
-     * holds */
-    if (link_down_ && robot_type_ == "pro" && finite) {
-      holds_.arrived(steady_clock_.now().seconds());
-    }
+    /* no board data yet (still booting) or the link is down: the command is
+     * dropped, but the operator is still commanding, so it is not the silence
+     * that releases the holds (an e-stop released before the first reply
+     * keeps its hold while the stick is held) */
+    holds_.rejected(steady_clock_.now().seconds());
     return;
   }
 
   if (!finite) {
-    /* a broken publisher: stop (ramped) rather than keep the last command; the
-     * message does not count as a fresh command or as centring the control */
+    /* a broken publisher: stop (ramped) rather than keep the last command. The
+     * publisher is alive, so the message keeps every hold (it is not silence),
+     * but it is never a zero: it does not centre the control */
+    holds_.rejected(steady_clock_.now().seconds());
     target_linear_velocity_ = 0.0;
     last_incoming_angular_z_ = 0.0;
     target_flipper_ = 0.0;

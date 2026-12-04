@@ -21,9 +21,11 @@ namespace RoverRobotics {
  * Each hold has its own release rule, and each also clears after
  * cmd_vel_timeout_sec of silence: an event-driven teleop publishes nothing
  * once the operator lets go. Every command that reaches the driver counts as
- * activity, also one a hold (or the resume gate) rejects and one that arrives
- * while the link is down, so a stream the driver is ignoring is never mistaken
- * for silence. Times are seconds on a steady clock.
+ * activity, also one a hold (or the resume gate) rejects, one that arrives
+ * before the first board reply or while the link is down, and a non-finite
+ * one (which stops the robot), so a stream the driver is ignoring is never
+ * mistaken for silence. Only a finite command can be a zero. Times are
+ * seconds on a steady clock.
  */
 
 /* cmd_vel_timeout_sec: at least two periods of a 10 Hz publisher (the
@@ -81,9 +83,15 @@ class CommandHolds {
   bool awaiting_zero() const { return gate_.awaiting_zero(); }
   double last_activity() const { return last_activity_; }
 
-  /* a command reached the driver but cannot be applied (the link is down):
-   * activity for the silence release, nothing else */
-  void arrived(double now) { last_activity_ = now; }
+  /* a command reached the driver but is not applied: no board data yet (before
+   * the first reply or during a link loss) or a non-finite part (a stop). The
+   * publisher is alive, so it is activity for the silence release of every
+   * hold, including the resume gate's; it is never a zero, so it releases
+   * nothing */
+  void rejected(double now) {
+    last_activity_ = now;
+    gate_.command(false, now);
+  }
 
   /* a finite command (flipper already clamped): which hold keeps it from
    * driving, and which holds it released */
