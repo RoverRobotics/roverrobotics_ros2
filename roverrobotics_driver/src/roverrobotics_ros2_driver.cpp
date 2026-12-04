@@ -1634,6 +1634,7 @@ void RobotDriver::setup_pro_fw_params() {
   }
   allow_firmware_protection_params_ =
       declare_parameter("allow_firmware_protection_params", false);
+  pro->set_allow_firmware_protection_params(allow_firmware_protection_params_);
   if (allow_firmware_protection_params_) {
     RCLCPP_WARN(get_logger(), "allow_firmware_protection_params is true: "
                               "fw_protection.* are written to the board");
