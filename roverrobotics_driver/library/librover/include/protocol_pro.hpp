@@ -37,7 +37,7 @@ struct ProControllerState;
  *    CL_FLAGS. With every one of them off and KP 150 the controller is the
  *    20007 one (pro_fw_param_off_value()).
  *  0x0130 (FW 20009): ids 0..47; ids 0..45 as 0x012E except the
- *    TACH_FAULT_U default 400 (was 150) and CL_FLAGS 0..255 (bits 2..7 new);
+ *    TACH_FAULT_U default 400 (was 150) and CL_FLAGS 0..511 (bits 2..8 new);
  *    id 46 FLIP_RAMP and id 47 BAT_ILIM_PCT (protection) appended. Their
  *    readbacks are regs 252/254, the last even registers.
  * The parameters a board has are the ones of its layout; a board with any
@@ -64,7 +64,7 @@ constexpr uint16_t PRO_FW_PARAM_LAYOUT_0130 = 0x0130;
 constexpr int PRO_FW_PARAM_COUNT_012E = 46;
 extern const ProFwParamSpec PRO_FW_PARAMS_012E[PRO_FW_PARAM_COUNT_012E];
 constexpr uint16_t PRO_FW_PARAM_LAYOUT_012E = 0x012E;
-/* CL_FLAGS (id 45) bits. 0/1 from FW 20008-cl; 2..7 from FW 20009 (all off by
+/* CL_FLAGS (id 45) bits. 0/1 from FW 20008-cl; 2..8 from FW 20009 (all off by
  * default there; a 20008-cl board only accepts 0..3) */
 enum ProClFlag : uint16_t {
   PRO_CL_SLEW_INTEGRATION = 1u << 0,

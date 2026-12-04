@@ -906,6 +906,8 @@ void ProProtocolObject::motors_control_loop(int sleeptime) {
       motor1_control_.reset();
       motor2_control_.reset();
       side_prev_[0] = side_prev_[1] = 0.0;
+      dither_carry_ = {};  // the next start rounds afresh
+      dither_sign_ = {};
       robotstatus_.motion_blocked =
           estop ? MOTION_SOFT_ESTOP
                 : (link && !fw_ready)
