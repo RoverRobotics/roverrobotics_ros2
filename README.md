@@ -649,7 +649,7 @@ joy_manager:
 | ``current`` | amps | input current of one motor controller, **not the battery current**; see the note below |
 | ``percentage`` | **percent, 0 to 100** | estimated from voltage; see the notes below |
 | ``present`` | bool | true whenever the driver has a live connection to the robot |
-| ``power_supply_status`` | enum | UNKNOWN on the CAN robots; see the note below |
+| ``power_supply_status`` | enum | UNKNOWN on the CAN robots; on the Rover Pro, from the dock state (register 38); see the note below |
 
 ``header.stamp`` is set from the node clock on every publish.
 
@@ -661,7 +661,7 @@ joy_manager:
 
 **On the Rover Pro with firmware 20007 or later, ``percentage`` is the packs' own state of charge** (SMBus RelativeStateOfCharge of battery A and B, registers 34 and 36): the mean of the two when both are valid, the one that is valid otherwise. A reading counts as valid at 0–100 % and less than 10 s old; battery A is not used while the I2C2 bus is stuck, because the board then keeps its last value. Only when neither pack reports does the driver fall back to the voltage map (register 24, 750–970 counts), which swings with load (6–89 % was seen while driving). The driver logs the source when it starts and whenever it changes ("battery percentage source: smbus_soc_a+b …"), and ``/diagnostics`` shows it as ``percentage_source`` in ``rover_pro: battery``. Older Pro firmware always uses the voltage map.
 
-**``power_supply_status``** is UNKNOWN on the CAN robots (Mini, MITI, MAX and MEGA). Detecting charging needs a current sensor on the battery, which these robots do not have: a charger connected to the battery never passes through a motor controller, and the only negative current a motor controller sees is its own motor regenerating. On the Rover Pro, whose battery board reports the pack current, it is FULL at 100%, CHARGING when ``current`` is below -0.1 A, DISCHARGING above 0.1 A and NOT_CHARGING otherwise.
+**``power_supply_status``** is UNKNOWN on the CAN robots (Mini, MITI, MAX and MEGA). Detecting charging needs a current sensor on the battery, which these robots do not have: a charger connected to the battery never passes through a motor controller, and the only negative current a motor controller sees is its own motor regenerating. On the Rover Pro it comes from the dock: the board reads the docking station's charger and register 38 holds 0xDADA while the robot sits on the dock (the board then powers the robot from one battery section at a time, alternating). Off the dock it reads 0xFFFF (no charger device answers); only 0xDADA counts as docked. On the dock it is CHARGING, or FULL at 100%; off the dock (any other value) it is DISCHARGING, because the robot then runs from its packs; UNKNOWN until register 38 has answered, or when its last reading is more than a few poll periods (at least 5 s) old. No current reading is used: the board's battery current registers do not change while the robot charges on the dock (they only measure discharge). ``/diagnostics`` shows ``on_dock_charging`` and ``charger_state_raw`` in ``rover_pro: battery``.
 
 **Rover Pro ``voltage`` calibration.** The two battery sections are in parallel on one bus; ``voltage`` is section A (register 24) times ``battery_volts_per_count_a``, and ``/diagnostics`` shows both sections (``battery_a_volts`` / ``battery_b_volts`` with their raw counts and scales). The nominal divider gives 0.01708 V per count, which read about 1 % low against a meter at the battery terminals; the measured scale was constant at rest and under load. ``pro_config.yaml`` carries the values measured in the acceptance test of one robot (0.01724 for A, 0.01719 for B); measure each robot and set its own. Values outside 0.0160–0.0185 are refused with an ERROR and the default is used. ``voltage`` is published on every identified firmware build (NaN until register 24 answers).
 
@@ -910,7 +910,7 @@ The Rover Pro publishes one ``/diagnostics`` status per area, named ``rover_pro:
 | ``controller`` | Requested control mode not active, open loop in use, Nav2 driving in open loop |
 | ``drive_left`` / ``drive_right`` | Track not following its command, stalled track, controller at its limit, speed-sensor fault, motor current |
 | ``flipper`` | Flipper angle invalid, flipper not moving, offset not calibrated |
-| ``battery`` | Battery-overcurrent trip and latch, battery level, pack communication, section A/B voltages (``battery_a_volts``, ``battery_b_volts``, raw counts and scales) |
+| ``battery`` | Battery-overcurrent trip and latch, battery level, pack communication, section A/B voltages (``battery_a_volts``, ``battery_b_volts``, raw counts and scales), dock state (``on_dock_charging``, ``charger_state_raw``; OK note "on the dock, charging") |
 | ``thermal`` | Over-temperature, fan not following its command, temperature sensor missing |
 | ``safety`` | Software emergency stop, ``cmd_vel`` timeout, waiting for the sticks to be centred (after an emergency stop release, a lost link or a board restart) |
 | ``teleop`` | Controller disconnected or its battery low |

@@ -675,6 +675,38 @@ TEST(ProDiagnostics, BatterySectionVoltagesUseTheCalibration) {
   EXPECT_EQ(val(es["battery"], "battery_volts_per_count_b"), "0.01750");
 }
 
+TEST(ProDiagnostics, BatteryDockState) {
+  ProDiagInput in = healthy();
+  // reg 38 never read: empty
+  auto es = once(in);
+  EXPECT_EQ(val(es["battery"], "on_dock_charging"), "");
+  EXPECT_EQ(val(es["battery"], "charger_state_raw"), "");
+  // off the dock
+  in.data.pro_charger_state = 0;
+  in.data.pro_charger_fresh = true;
+  es = once(in);
+  EXPECT_EQ(val(es["battery"], "on_dock_charging"), "false");
+  EXPECT_EQ(val(es["battery"], "charger_state_raw"), "0x0000");
+  EXPECT_EQ(es["battery"].message.find("on the dock"), std::string::npos) << es["battery"].message;
+  // on the dock: an OK note, not a warning
+  in.data.pro_charger_state = 0xDADA;
+  es = once(in);
+  EXPECT_EQ(val(es["battery"], "on_dock_charging"), "true");
+  EXPECT_EQ(val(es["battery"], "charger_state_raw"), "0xdada");
+  EXPECT_STATUS(es["battery"], OK, "on the dock, charging");
+  // off the dock on the robot: 0xFFFF (no charger device)
+  in.data.pro_charger_state = 0xFFFF;
+  es = once(in);
+  EXPECT_EQ(val(es["battery"], "on_dock_charging"), "false");
+  EXPECT_EQ(val(es["battery"], "charger_state_raw"), "0xffff");
+  in.data.pro_charger_state = 0xDADA;
+  // an old reading: the raw value stays, the state is not claimed
+  in.data.pro_charger_fresh = false;
+  es = once(in);
+  EXPECT_EQ(val(es["battery"], "on_dock_charging"), "");
+  EXPECT_EQ(val(es["battery"], "charger_state_raw"), "0xdada");
+}
+
 TEST(ProDiagnostics, Row20PackSmbusErrors) {
   ProDiagnostics d;
   ProDiagInput in = healthy();

@@ -1351,15 +1351,15 @@ void expect_rates_within_10_percent(const std::vector<uint8_t> &regs) {
 
 TEST(ProPollScheduler, Profile20003RatesWithinTenPercent) {
   const auto regs = profile_registers(firmware_20003());
-  // caps 0x1DFF: no SOC_A, diag counters; 22, 28, 30, 38, 64 are not read
-  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 24, 26, 46, 6, 8, 48, 94, 96};
+  // caps 0x1DFF: no SOC_A, diag counters; 22, 28, 30, 64 are not read
+  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 24, 26, 38, 46, 6, 8, 48, 94, 96};
   EXPECT_EQ(std::set<uint8_t>(regs.begin(), regs.end()), want);
   expect_rates_within_10_percent(regs);
 }
 
 TEST(ProPollScheduler, Profile20002RatesWithinTenPercent) {
   const auto regs = profile_registers(firmware_20002());
-  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 22, 24, 26, 46, 6, 8};
+  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 22, 24, 26, 38, 46, 6, 8};
   EXPECT_EQ(std::set<uint8_t>(regs.begin(), regs.end()), want);
   expect_rates_within_10_percent(regs);
 }
@@ -1514,9 +1514,9 @@ TEST(ProPollPty, ProfileDecidesWhatIsPolled) {
                             c.first) != info.poll_registers.end() || c.first == 40)
           << fw.build << ": reg " << c.first << " polled";
     }
-    for (int reg : {28, 30, 38, 64}) EXPECT_EQ(counts.count(reg), 0u) << reg;
-    // both section voltages, slow group
-    for (int reg : {24, 26}) EXPECT_GT(counts[reg], 0) << fw.build << ": reg " << reg;
+    for (int reg : {28, 30, 64}) EXPECT_EQ(counts.count(reg), 0u) << reg;
+    // section B voltage and the dock's charger state, slow group
+    for (int reg : {24, 26, 38}) EXPECT_GT(counts[reg], 0) << fw.build << ": reg " << reg;
     // 20002 reads both temperatures; 20003 drops 22 and reads fan + counters
     if (fw.build == 20002) {
       EXPECT_GT(counts[22], 0);
@@ -1526,7 +1526,7 @@ TEST(ProPollPty, ProfileDecidesWhatIsPolled) {
       EXPECT_GT(counts[48], 0);
       EXPECT_GT(counts[94], 0);
     }
-    // about 2.5 s of 30 Hz RPM and 10 Hz flipper (scaled by 100/106 or 100/104)
+    // about 2.5 s of 30 Hz RPM and 10 Hz flipper (scaled by 100/107 or 100/105)
     EXPECT_NEAR(counts[2], 2.5 * 30 * 0.96, 2.5 * 30 * 0.12);
     EXPECT_NEAR(counts[46], 2.5 * 10 * 0.96, 2.5 * 10 * 0.15);
   }
@@ -1544,7 +1544,7 @@ TEST(ProPollPty, FreshnessAgesAndStaleRpm) {
   drive(*pro, 1.0, 0.0, 0.0, 1500ms);
   st = pro->status_request();
   EXPECT_TRUE(st.rpm_fresh);
-  EXPECT_NEAR(st.rpm_stale_ms, 3 * 1000 / (30 * 100.0 / 106), 1.0);
+  EXPECT_NEAR(st.rpm_stale_ms, 3 * 1000 / (30 * 100.0 / 107), 1.0);
   EXPECT_GE(st.rpm_age_ms, 0);
   EXPECT_LT(st.rpm_age_ms, 60);       // 30 Hz: about 35 ms at worst
   EXPECT_GE(st.flipper_age_ms, 0);
@@ -4368,7 +4368,25 @@ TEST(ProFw20009, BatteryScaleParameterRangeCheck) {
   EXPECT_EQ(cal.volts_per_count[1], 0.01719);
 }
 
-TEST(ProFw20009, SectionVoltagesArePolled) {
+TEST(ProFw20009, PowerSupplyStatusFromTheDock) {
+  using RoverRobotics::pro_power_supply_status;
+  // reg 38 = 0xDADA: on the dock
+  EXPECT_EQ(pro_power_supply_status(0xDADA, 55.0), RoverRobotics::PRO_SUPPLY_CHARGING);
+  EXPECT_EQ(pro_power_supply_status(0xDADA, 99.9), RoverRobotics::PRO_SUPPLY_CHARGING);
+  EXPECT_EQ(pro_power_supply_status(0xDADA, 100.0), RoverRobotics::PRO_SUPPLY_FULL);
+  EXPECT_EQ(pro_power_supply_status(0xDADA, std::nan("")), RoverRobotics::PRO_SUPPLY_CHARGING);
+  // off the dock: running from the packs, also at 100 %
+  EXPECT_EQ(pro_power_supply_status(0, 55.0), RoverRobotics::PRO_SUPPLY_DISCHARGING);
+  EXPECT_EQ(pro_power_supply_status(0, 100.0), RoverRobotics::PRO_SUPPLY_DISCHARGING);
+  EXPECT_EQ(pro_power_supply_status(0xDADB, 55.0), RoverRobotics::PRO_SUPPLY_DISCHARGING);
+  // what the robot reads off the dock (no charger device answers)
+  EXPECT_EQ(pro_power_supply_status(0xFFFF, 55.0), RoverRobotics::PRO_SUPPLY_DISCHARGING);
+  EXPECT_EQ(pro_power_supply_status(0xFFFF, 100.0), RoverRobotics::PRO_SUPPLY_DISCHARGING);
+  // no fresh reading
+  EXPECT_EQ(pro_power_supply_status(-1, 55.0), RoverRobotics::PRO_SUPPLY_UNKNOWN);
+}
+
+TEST(ProFw20009, DockStateAndSectionVoltagesArePolled) {
   FakeBoard board;
   board.set_firmware(firmware_20003());
   auto pro = make_pro(board);
@@ -4381,12 +4399,35 @@ TEST(ProFw20009, SectionVoltagesArePolled) {
     }
     return false;
   };
-  ASSERT_TRUE(read([](const RoverRobotics::robotData &d) { return d.pro_battery_counts[1] >= 0; }));
-  const auto st = pro->status_request();
+  // off the dock (reg 38 = 0)
+  ASSERT_TRUE(read([](const RoverRobotics::robotData &d) {
+    return d.pro_charger_fresh && d.pro_battery_counts[1] >= 0;
+  }));
+  auto st = pro->status_request();
+  EXPECT_EQ(st.pro_charger_state, 0);
   EXPECT_EQ(st.pro_battery_counts[0], 900);
   EXPECT_EQ(st.pro_battery_counts[1], 905);
   EXPECT_GE(st.pro_battery_age_ms[0], 0);
   EXPECT_GE(st.pro_battery_age_ms[1], 0);
+  EXPECT_EQ(RoverRobotics::pro_power_supply_status(st.pro_charger_state, 80.0),
+            RoverRobotics::PRO_SUPPLY_DISCHARGING);
+  // on the dock
+  board.set_override(38, 0xDADA);
+  ASSERT_TRUE(read([](const RoverRobotics::robotData &d) { return d.pro_charger_state == 0xDADA; }))
+      << "reg 38 not polled";
+  st = pro->status_request();
+  EXPECT_TRUE(st.pro_charger_fresh);
+  EXPECT_EQ(RoverRobotics::pro_power_supply_status(st.pro_charger_state, 80.0),
+            RoverRobotics::PRO_SUPPLY_CHARGING);
+  // lifted off again: no charger device, the robot reads 0xFFFF
+  board.set_override(38, 0xFFFF);
+  ASSERT_TRUE(read([](const RoverRobotics::robotData &d) { return d.pro_charger_state == 0xFFFF; }));
+  EXPECT_EQ(RoverRobotics::pro_power_supply_status(pro->status_request().pro_charger_state, 80.0),
+            RoverRobotics::PRO_SUPPLY_DISCHARGING);
+  // link lost: the last reading is no longer fresh
+  board.set_mode(FakeBoard::SILENT);
+  std::this_thread::sleep_for(400ms);
+  EXPECT_FALSE(pro->status_request().pro_charger_fresh);
 }
 
 TEST(ProFw20009, A20008BoardGetsNoNewRegistersAndKeepsItsLimits) {
