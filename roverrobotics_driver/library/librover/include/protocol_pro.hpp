@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "protocol_base.hpp"
 
@@ -84,6 +85,27 @@ enum ProClFlag : uint16_t {
  * bus voltage, not a 2-section sum. */
 constexpr double PRO_VCELL_V_PER_COUNT = 3.3 / 1024.0 * (430.0 + 100.0) / 100.0;
 inline double pro_vcell_volts(long counts) { return counts * PRO_VCELL_V_PER_COUNT; }
+/* The same with a measured scale (V per count). Per-robot calibration
+ * (multimeter at the battery terminals vs regs 24/26, at rest and under
+ * load: the gap is a constant scale) gave A 17.24 / B 17.19 mV per count;
+ * the nominal 17.08 reads ~1 % low. The driver parameters
+ * battery_volts_per_count_a/_b carry these, checked against the range below. */
+constexpr double PRO_BATTERY_V_PER_COUNT_A_DEFAULT = 0.01724;
+constexpr double PRO_BATTERY_V_PER_COUNT_B_DEFAULT = 0.01719;
+constexpr double PRO_BATTERY_V_PER_COUNT_MIN = 0.0160;
+constexpr double PRO_BATTERY_V_PER_COUNT_MAX = 0.0185;
+inline double pro_vcell_volts(long counts, double volts_per_count) {
+  return counts * volts_per_count;
+}
+/* Per-section scales; validate() puts an out-of-range or non-finite value
+ * back to its default and returns one line per replaced value */
+struct ProBatteryCalibration {
+  double volts_per_count[2] = {PRO_BATTERY_V_PER_COUNT_A_DEFAULT,
+                               PRO_BATTERY_V_PER_COUNT_B_DEFAULT};
+  std::vector<std::string> validate();
+  /* section 0 (A, reg 24) or 1 (B, reg 26) in volts; NaN without a reading */
+  double volts(int section, long counts) const;
+};
 std::string pro_cl_flag_names(long flags);
 /* a layout with the 20008-cl features (ids 32..45): 0x012E or 0x0130 */
 bool pro_fw_layout_has_cl(long layout);

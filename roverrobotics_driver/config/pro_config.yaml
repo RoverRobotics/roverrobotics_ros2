@@ -118,6 +118,13 @@ roverrobotics_driver:
     # ~/get_robot_info, read-only parameter firmware_build). An unknown build holds
     # the motors neutral; true drives it on the conservative profile (RPM x2, battery reg 24).
     allow_unknown_firmware: false
+    # Battery voltage, V per ADC count of reg 24 (section A, BatteryState.voltage) and reg 26
+    # (section B, /diagnostics). PER-ROBOT calibration values from the acceptance test: a
+    # multimeter at the battery terminals vs regs 24/26, at rest and under load, showed a constant
+    # scale (nominal divider 0.01708 reads ~1 % low). Re-measure for each robot. Range
+    # 0.0160..0.0185; outside it the driver logs an ERROR and uses the default. Start-up only.
+    battery_volts_per_count_a: 0.01724
+    battery_volts_per_count_b: 0.01719
     # Register poll. The board answers one register per frame (245/s measured on
     # 20002 and 20003) and every frame also carries the motor bytes, so the frame
     # rate is the command rate too. Keep pro_poll_rate_hz well below 245 (20..150).

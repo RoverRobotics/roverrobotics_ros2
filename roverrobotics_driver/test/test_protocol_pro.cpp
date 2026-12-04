@@ -216,6 +216,9 @@ bool board_register(const FakeFirmware &fw, uint8_t reg, uint16_t &value) {
       case 24:
         value = 900;
         break;
+      case 26:
+        value = 905;
+        break;
       case 28:
       case 30:
         value = 65534;  // EncoderInterval, stopped
@@ -341,6 +344,11 @@ class FakeBoard {
     std::lock_guard<std::mutex> lock(mutex_);
     soc_[0] = a;
     soc_[1] = b;
+  }
+  // a fixed answer for reg (FakeFirmware::overrides) from now on
+  void set_override(uint8_t reg, uint16_t v) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    firmware_.overrides[reg] = v;
   }
   // FW 20009 registers (101..157, 249..255)
   void set_reg9(uint8_t reg, uint16_t v) {
@@ -1344,14 +1352,14 @@ void expect_rates_within_10_percent(const std::vector<uint8_t> &regs) {
 TEST(ProPollScheduler, Profile20003RatesWithinTenPercent) {
   const auto regs = profile_registers(firmware_20003());
   // caps 0x1DFF: no SOC_A, diag counters; 22, 28, 30, 38, 64 are not read
-  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 24, 46, 6, 8, 48, 94, 96};
+  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 24, 26, 46, 6, 8, 48, 94, 96};
   EXPECT_EQ(std::set<uint8_t>(regs.begin(), regs.end()), want);
   expect_rates_within_10_percent(regs);
 }
 
 TEST(ProPollScheduler, Profile20002RatesWithinTenPercent) {
   const auto regs = profile_registers(firmware_20002());
-  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 22, 24, 46, 6, 8};
+  const std::set<uint8_t> want = {2, 4, 10, 12, 20, 22, 24, 26, 46, 6, 8};
   EXPECT_EQ(std::set<uint8_t>(regs.begin(), regs.end()), want);
   expect_rates_within_10_percent(regs);
 }
@@ -1507,6 +1515,8 @@ TEST(ProPollPty, ProfileDecidesWhatIsPolled) {
           << fw.build << ": reg " << c.first << " polled";
     }
     for (int reg : {28, 30, 38, 64}) EXPECT_EQ(counts.count(reg), 0u) << reg;
+    // both section voltages, slow group
+    for (int reg : {24, 26}) EXPECT_GT(counts[reg], 0) << fw.build << ": reg " << reg;
     // 20002 reads both temperatures; 20003 drops 22 and reads fan + counters
     if (fw.build == 20002) {
       EXPECT_GT(counts[22], 0);
@@ -1516,7 +1526,7 @@ TEST(ProPollPty, ProfileDecidesWhatIsPolled) {
       EXPECT_GT(counts[48], 0);
       EXPECT_GT(counts[94], 0);
     }
-    // about 2.5 s of 30 Hz RPM and 10 Hz flipper (scaled by 100/105 or 100/103)
+    // about 2.5 s of 30 Hz RPM and 10 Hz flipper (scaled by 100/106 or 100/104)
     EXPECT_NEAR(counts[2], 2.5 * 30 * 0.96, 2.5 * 30 * 0.12);
     EXPECT_NEAR(counts[46], 2.5 * 10 * 0.96, 2.5 * 10 * 0.15);
   }
@@ -1534,7 +1544,7 @@ TEST(ProPollPty, FreshnessAgesAndStaleRpm) {
   drive(*pro, 1.0, 0.0, 0.0, 1500ms);
   st = pro->status_request();
   EXPECT_TRUE(st.rpm_fresh);
-  EXPECT_NEAR(st.rpm_stale_ms, 3 * 1000 / (30 * 100.0 / 105), 1.0);
+  EXPECT_NEAR(st.rpm_stale_ms, 3 * 1000 / (30 * 100.0 / 106), 1.0);
   EXPECT_GE(st.rpm_age_ms, 0);
   EXPECT_LT(st.rpm_age_ms, 60);       // 30 Hz: about 35 ms at worst
   EXPECT_GE(st.flipper_age_ms, 0);
@@ -4318,10 +4328,65 @@ TEST(ProFw20009, BoardSyncsNewValuesAndReadsTheTelemetry) {
 }
 
 TEST(ProFw20009, BatteryVoltageScale) {
-  // 430k/100k divider into a 3.3 V 10-bit ADC: 17.08 mV per count
+  // nominal: 430k/100k divider into a 3.3 V 10-bit ADC, 17.08 mV per count
   EXPECT_NEAR(RoverRobotics::pro_vcell_volts(959), 16.38, 0.01);
   EXPECT_NEAR(RoverRobotics::pro_vcell_volts(773), 13.20, 0.01);
   EXPECT_NEAR(RoverRobotics::pro_vcell_volts(1024), 17.49, 0.01);
+  // calibrated per section (meter at the battery terminals): A 17.24, B 17.19 mV
+  RoverRobotics::ProBatteryCalibration cal;
+  EXPECT_TRUE(cal.validate().empty());
+  EXPECT_NEAR(cal.volts(0, 959), 16.53, 0.01);
+  EXPECT_NEAR(cal.volts(1, 959), 16.49, 0.01);
+  EXPECT_NEAR(cal.volts(0, 773), 13.33, 0.01);
+  EXPECT_NEAR(cal.volts(0, 1024), 17.65, 0.01);
+  EXPECT_NEAR(RoverRobotics::pro_vcell_volts(944, 0.01724), cal.volts(0, 944), 1e-9);
+  EXPECT_TRUE(std::isnan(cal.volts(0, -1)));  // never read
+  EXPECT_TRUE(std::isnan(cal.volts(2, 900)));
+}
+
+TEST(ProFw20009, BatteryScaleParameterRangeCheck) {
+  RoverRobotics::ProBatteryCalibration cal;
+  cal.volts_per_count[0] = 0.0160;  // both ends are accepted
+  cal.volts_per_count[1] = 0.0185;
+  EXPECT_TRUE(cal.validate().empty());
+  EXPECT_EQ(cal.volts_per_count[0], 0.0160);
+  EXPECT_EQ(cal.volts_per_count[1], 0.0185);
+  // 17.24 entered in mV, a negative and a non-finite value: back to the defaults
+  for (double bad : {17.24, 0.0159, 0.0186, -0.01724, 0.0, std::nan("")}) {
+    cal.volts_per_count[0] = bad;
+    cal.volts_per_count[1] = 0.01700;
+    const auto lines = cal.validate();
+    ASSERT_EQ(lines.size(), 1u) << bad;
+    EXPECT_NE(lines[0].find("battery_volts_per_count_a"), std::string::npos) << lines[0];
+    EXPECT_EQ(cal.volts_per_count[0], RoverRobotics::PRO_BATTERY_V_PER_COUNT_A_DEFAULT);
+    EXPECT_EQ(cal.volts_per_count[1], 0.01700);  // in range: kept
+  }
+  cal.volts_per_count[0] = 0.02;
+  cal.volts_per_count[1] = 0.015;
+  EXPECT_EQ(cal.validate().size(), 2u);
+  EXPECT_EQ(cal.volts_per_count[0], 0.01724);
+  EXPECT_EQ(cal.volts_per_count[1], 0.01719);
+}
+
+TEST(ProFw20009, SectionVoltagesArePolled) {
+  FakeBoard board;
+  board.set_firmware(firmware_20003());
+  auto pro = make_pro(board);
+  ASSERT_TRUE(wait_resolved(*pro, 1000ms));
+  auto read = [&](auto pred) {
+    const auto end = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < end) {
+      drive(*pro, 0.0, 0.0, 0.0, 100ms);
+      if (pred(pro->status_request())) return true;
+    }
+    return false;
+  };
+  ASSERT_TRUE(read([](const RoverRobotics::robotData &d) { return d.pro_battery_counts[1] >= 0; }));
+  const auto st = pro->status_request();
+  EXPECT_EQ(st.pro_battery_counts[0], 900);
+  EXPECT_EQ(st.pro_battery_counts[1], 905);
+  EXPECT_GE(st.pro_battery_age_ms[0], 0);
+  EXPECT_GE(st.pro_battery_age_ms[1], 0);
 }
 
 TEST(ProFw20009, A20008BoardGetsNoNewRegistersAndKeepsItsLimits) {

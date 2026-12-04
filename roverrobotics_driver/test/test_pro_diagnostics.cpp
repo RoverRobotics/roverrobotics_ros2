@@ -647,9 +647,32 @@ TEST(ProDiagnostics, Row17BatteryOvercurrent) {
 TEST(ProDiagnostics, Row18to21BatteryKeysAndLowVoltageFlag) {
   ProDiagInput in = healthy();
   auto es = once(in);
-  EXPECT_NE(val(es["battery"], "voltage_decode").find("on hold"), std::string::npos);
+  EXPECT_EQ(val(es["battery"], "voltage_decode"), "<missing>");  // now the calibrated voltages
   in.board.faults_live |= ProBoardInfo::LF_LOW_VOLTAGE;
   EXPECT_STATUS(once(in)["battery"], WARN, "board reports low battery voltage");
+}
+
+TEST(ProDiagnostics, BatterySectionVoltagesUseTheCalibration) {
+  ProDiagInput in = healthy();
+  // not read yet: empty
+  auto es = once(in);
+  EXPECT_EQ(val(es["battery"], "battery_a_volts"), "");
+  EXPECT_EQ(val(es["battery"], "battery_b_counts"), "");
+  EXPECT_EQ(val(es["battery"], "battery_volts_per_count_a"), "0.01724");
+  EXPECT_EQ(val(es["battery"], "battery_volts_per_count_b"), "0.01719");
+  in.data.pro_battery_counts[0] = 944;
+  in.data.pro_battery_counts[1] = 950;
+  es = once(in);
+  EXPECT_EQ(val(es["battery"], "battery_a_counts"), "944");
+  EXPECT_EQ(val(es["battery"], "battery_a_volts"), "16.27");  // 944 x 17.24 mV
+  EXPECT_EQ(val(es["battery"], "battery_b_volts"), "16.33");  // 950 x 17.19 mV
+  // the driver's parameters
+  in.battery_calibration.volts_per_count[0] = 0.01708;
+  in.battery_calibration.volts_per_count[1] = 0.01750;
+  es = once(in);
+  EXPECT_EQ(val(es["battery"], "battery_a_volts"), "16.12");
+  EXPECT_EQ(val(es["battery"], "battery_b_volts"), "16.62");
+  EXPECT_EQ(val(es["battery"], "battery_volts_per_count_b"), "0.01750");
 }
 
 TEST(ProDiagnostics, Row20PackSmbusErrors) {

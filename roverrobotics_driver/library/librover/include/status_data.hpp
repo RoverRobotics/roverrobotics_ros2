@@ -96,5 +96,9 @@ struct robotData {
   // RPM and linear/angular_vel are not a measurement of the current motion
   bool rpm_fresh = false;
   float rpm_stale_ms = 0;
+  // Rover Pro: regs 24/26, battery section A/B voltage in ADC counts, and
+  // their age in ms (-1 = never read)
+  long pro_battery_counts[2] = {-1, -1};
+  float pro_battery_age_ms[2] = {-1, -1};
 };
 }  // namespace RoverRobotics

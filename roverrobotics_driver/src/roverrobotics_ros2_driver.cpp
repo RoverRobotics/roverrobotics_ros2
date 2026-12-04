@@ -1088,15 +1088,15 @@ void RobotDriver::publish_robot_status() {
         battery_pct_source_ = p.source;
       }
     }
-    /* reg 24 (section A) counts x 17.08 mV (430k/100k divider, 3.3 V 10-bit ADC):
-     * 959 counts = 16.38 V.  The two sections are in parallel
-     * on one bus, so this is the bus voltage.  The old "/ 29.94" gave ~32 V.
-     * Only builds whose battery1_SOC carries the reg 24 counts have a voltage;
-     * otherwise NaN (BatteryState: unknown). */
+    /* reg 24 (section A) counts x battery_volts_per_count_a (calibrated per
+     * robot, nominal 17.08 mV).  The two sections are in parallel on one bus,
+     * so this is the bus voltage; section B is in /diagnostics.  NaN
+     * (BatteryState: unknown) before reg 24 answers or on an unknown build. */
     battery_msg.voltage = std::numeric_limits<float>::quiet_NaN();
     if (ProProtocolObject *pro = pro_robot()) {
-      if (pro->firmware_info().battery == ProFirmwareInfo::BATTERY_REG24) {
-        battery_msg.voltage = static_cast<float>(pro_vcell_volts(static_cast<long>(robot_data_.battery1_SOC)));
+      if (pro->firmware_info().battery != ProFirmwareInfo::BATTERY_NONE) {
+        battery_msg.voltage =
+            static_cast<float>(battery_calibration_.volts(0, robot_data_.pro_battery_counts[0]));
       }
     }
     battery_msg.current = robot_data_.battery2_current;
@@ -1891,6 +1891,36 @@ void RobotDriver::setup_pro_fw_params() {
     turn_traction_factor_ = 0.61;
   }
   turn_compensation_ = declare_parameter("turn_compensation", false);
+  /* per-robot battery voltage calibration (regs 24/26), V per ADC count; start-up only */
+  {
+    rcl_interfaces::msg::ParameterDescriptor d;
+    d.read_only = true;
+    d.dynamic_typing = true;
+    d.description =
+        "Battery section voltage per ADC count (reg 24 = A, reg 26 = B), from a meter at the "
+        "battery terminals. Range 0.0160..0.0185. Start-up only.";
+    const rclcpp::ParameterValue values[2] = {
+        declare_parameter("battery_volts_per_count_a",
+                          rclcpp::ParameterValue(PRO_BATTERY_V_PER_COUNT_A_DEFAULT), d),
+        declare_parameter("battery_volts_per_count_b",
+                          rclcpp::ParameterValue(PRO_BATTERY_V_PER_COUNT_B_DEFAULT), d)};
+    for (int i = 0; i < 2; i++) {
+      const auto &v = values[i];
+      if (v.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
+        battery_calibration_.volts_per_count[i] = v.get<double>();
+      } else if (v.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+        battery_calibration_.volts_per_count[i] = static_cast<double>(v.get<int64_t>());
+      } else {
+        battery_calibration_.volts_per_count[i] = std::nan("");  // replaced below
+      }
+    }
+    for (const auto &line : battery_calibration_.validate()) {
+      RCLCPP_ERROR(get_logger(), "%s", line.c_str());
+    }
+    RCLCPP_INFO(get_logger(), "battery voltage scale: A %.2f mV/count, B %.2f mV/count",
+                battery_calibration_.volts_per_count[0] * 1000.0,
+                battery_calibration_.volts_per_count[1] * 1000.0);
+  }
   max_turn_side_speed_ = declare_number_("max_turn_side_speed", 0.0);
   if (!std::isfinite(max_turn_side_speed_) || max_turn_side_speed_ < 0.0) max_turn_side_speed_ = 0.0;
   turn_compensation_fade_speed_ = declare_number_("turn_compensation_fade_speed", 0.0);
@@ -2996,6 +3026,7 @@ void RobotDriver::publish_pro_diagnostics() {
   in.port_users = pro_port_users_;
   in.port_users_checked = pro_port_users_checked_;
   in.data = robot_->status_request();
+  in.battery_calibration = battery_calibration_;
   in.connected = robot_->is_connected() && !pro_link_down_;
   in.first_data_seen = first_data_seen_ || (in.data.link_age_ms >= 0);
   in.since_start_s = (steady_clock_.now() - node_start_time_).seconds();

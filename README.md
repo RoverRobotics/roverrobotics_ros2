@@ -645,7 +645,7 @@ joy_manager:
 
 | field | unit | notes |
 | --- | --- | --- |
-| ``voltage`` | volts | bus voltage measured at the motor controller |
+| ``voltage`` | volts | bus voltage measured at the motor controller; on the Rover Pro, battery section A (register 24) times ``battery_volts_per_count_a`` |
 | ``current`` | amps | input current of one motor controller, **not the battery current**; see the note below |
 | ``percentage`` | **percent, 0 to 100** | estimated from voltage; see the notes below |
 | ``present`` | bool | true whenever the driver has a live connection to the robot |
@@ -662,6 +662,8 @@ joy_manager:
 **On the Rover Pro with firmware 20007 or later, ``percentage`` is the packs' own state of charge** (SMBus RelativeStateOfCharge of battery A and B, registers 34 and 36): the mean of the two when both are valid, the one that is valid otherwise. A reading counts as valid at 0–100 % and less than 10 s old; battery A is not used while the I2C2 bus is stuck, because the board then keeps its last value. Only when neither pack reports does the driver fall back to the voltage map (register 24, 750–970 counts), which swings with load (6–89 % was seen while driving). The driver logs the source when it starts and whenever it changes ("battery percentage source: smbus_soc_a+b …"), and ``/diagnostics`` shows it as ``percentage_source`` in ``rover_pro: battery``. Older Pro firmware always uses the voltage map.
 
 **``power_supply_status``** is UNKNOWN on the CAN robots (Mini, MITI, MAX and MEGA). Detecting charging needs a current sensor on the battery, which these robots do not have: a charger connected to the battery never passes through a motor controller, and the only negative current a motor controller sees is its own motor regenerating. On the Rover Pro, whose battery board reports the pack current, it is FULL at 100%, CHARGING when ``current`` is below -0.1 A, DISCHARGING above 0.1 A and NOT_CHARGING otherwise.
+
+**Rover Pro ``voltage`` calibration.** The two battery sections are in parallel on one bus; ``voltage`` is section A (register 24) times ``battery_volts_per_count_a``, and ``/diagnostics`` shows both sections (``battery_a_volts`` / ``battery_b_volts`` with their raw counts and scales). The nominal divider gives 0.01708 V per count, which read about 1 % low against a meter at the battery terminals; the measured scale was constant at rest and under load. ``pro_config.yaml`` carries the values measured in the acceptance test of one robot (0.01724 for A, 0.01719 for B); measure each robot and set its own. Values outside 0.0160–0.0185 are refused with an ERROR and the default is used. ``voltage`` is published on every identified firmware build (NaN until register 24 answers).
 
 Fields the VESCs do not report are left at their defaults: ``temperature``, ``charge``, ``capacity``, ``design_capacity``, ``power_supply_health``, ``power_supply_technology``, ``location``, ``cell_voltage`` and ``cell_temperature``.
 
@@ -834,6 +836,7 @@ Whatever the mode, the board's communication watchdog stops the tracks about 0.3
 | ``allow_firmware_protection_params`` / ``fw_protection.*`` | Protection limits (watchdog, battery-overcurrent trip, back-off, fan profile, and on 20009 the battery soft limit ``bat_ilim_pct``, 80 % of the trip level, used only with ``cl_flags`` bit 5). Written only when this is ``true``; otherwise the board keeps its own values and ``/diagnostics`` shows both. Default ``false``. |
 | ``allow_firmware_param_save`` | Allows ``~/save_firmware_params`` to store the current values in the board's flash. Default ``false``; the YAML is the source of truth and is re-applied at every start. ``~/factory_reset_firmware_params`` loads the firmware defaults into RAM only; the protection limits keep the board's values unless ``allow_firmware_protection_params`` is ``true``. |
 | ``allow_unknown_firmware`` | ``false`` holds the motors stopped on an unrecognised build. |
+| ``battery_volts_per_count_a`` / ``battery_volts_per_count_b`` | Battery voltage per ADC count of register 24 (section A, used for ``battery_status.voltage``) and register 26 (section B, ``/diagnostics``), measured per robot with a meter at the battery terminals. Defaults 0.01724 / 0.01719; 0.0160–0.0185, otherwise ERROR and the default. Start-up only. |
 | ``tracking_*``, ``stall_*``, ``monitor_settle_s`` | Tracking and stall monitor, every mode: a WARN when a track runs far from its command, or is commanded but not moving (blocked track, open-loop dead band). Report only. |
 | ``stall_action`` | ``warn`` (default) or ``stop``: on a stall the command ramps to zero and the robot ignores commands until they return to zero. |
 | ``open_loop_ff`` | Open loop only: adds the static friction term ``host_ff.ks_*`` to small commands so they clear the dead band. |
@@ -907,7 +910,7 @@ The Rover Pro publishes one ``/diagnostics`` status per area, named ``rover_pro:
 | ``controller`` | Requested control mode not active, open loop in use, Nav2 driving in open loop |
 | ``drive_left`` / ``drive_right`` | Track not following its command, stalled track, controller at its limit, speed-sensor fault, motor current |
 | ``flipper`` | Flipper angle invalid, flipper not moving, offset not calibrated |
-| ``battery`` | Battery-overcurrent trip and latch, battery level, pack communication |
+| ``battery`` | Battery-overcurrent trip and latch, battery level, pack communication, section A/B voltages (``battery_a_volts``, ``battery_b_volts``, raw counts and scales) |
 | ``thermal`` | Over-temperature, fan not following its command, temperature sensor missing |
 | ``safety`` | Software emergency stop, ``cmd_vel`` timeout, waiting for the sticks to be centred (after an emergency stop release, a lost link or a board restart) |
 | ``teleop`` | Controller disconnected or its battery low |
