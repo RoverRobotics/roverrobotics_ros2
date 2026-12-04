@@ -379,6 +379,15 @@ const char *pro_control_mode_name(ProControlMode mode) {
   }
 }
 
+bool pro_host_ff_value_ok(const std::string &field, double value) {
+  if (!std::isfinite(value) || value < 0.0) return false;
+  if (field == "ks_l" || field == "ks_r" || field == "ks_l_rev" || field == "ks_r_rev") {
+    return value <= PRO_HOST_KS_MAX;
+  }
+  if (field == "kv_l" || field == "kv_r") return value <= PRO_HOST_KV_MAX;
+  return false;
+}
+
 int pro_motor_byte(double offset) {
   // clamp before the int conversion: a double outside the int range (or NaN)
   // converts to INT_MIN, which would clamp to full power the other way
@@ -1129,6 +1138,17 @@ void ProProtocolObject::turn_first_step(double &l, double &r, double prev_l, dou
 void ProProtocolObject::set_host_feedforward(const ProHostFeedforward &ff) {
   std::lock_guard<std::mutex> lock(robotstatus_mutex_);
   host_ff_ = ff;
+  // a value outside its range (negative, non-finite, kS above the firmware's
+  // 3000) is not used: 0 instead (the driver reports it)
+  auto keep = [](const char *field, double &v) {
+    if (!pro_host_ff_value_ok(field, v)) v = 0.0;
+  };
+  keep("ks_l", host_ff_.ks_l);
+  keep("ks_r", host_ff_.ks_r);
+  keep("ks_l_rev", host_ff_.ks_l_rev);
+  keep("ks_r_rev", host_ff_.ks_r_rev);
+  keep("kv_l", host_ff_.kv_l);
+  keep("kv_r", host_ff_.kv_r);
   motor1_control_.reset();
   motor2_control_.reset();
 }

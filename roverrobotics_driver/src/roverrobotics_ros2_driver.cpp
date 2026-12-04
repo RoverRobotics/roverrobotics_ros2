@@ -103,9 +103,21 @@ RobotDriver::RobotDriver() : Node("roverrobotics", rclcpp::NodeOptions().use_int
       angular_top_speed_ = PRO_DEFAULT_ANGULAR_TOP_SPEED_;
     }
   }
-  float pi_p_ = declare_number_("motor_control_p_gain", PID_P_DEFAULT_);
-  float pi_i_ = declare_number_("motor_control_i_gain", PID_I_DEFAULT_);
-  float pi_d_ = declare_number_("motor_control_d_gain", PID_D_DEFAULT_);
+  double gains[3] = {declare_number_("motor_control_p_gain", PID_P_DEFAULT_),
+                     declare_number_("motor_control_i_gain", PID_I_DEFAULT_),
+                     declare_number_("motor_control_d_gain", PID_D_DEFAULT_)};
+  /* the same check as a run-time set: finite and >= 0, else the default */
+  const float gain_defaults[3] = {PID_P_DEFAULT_, PID_I_DEFAULT_, PID_D_DEFAULT_};
+  for (int k = 0; k < 3; k++) {
+    if (!std::isfinite(gains[k]) || gains[k] < 0.0) {
+      RCLCPP_ERROR(get_logger(), "motor_control_%c_gain %f must be a finite number >= 0, "
+                   "using %.4f", "pid"[k], gains[k], gain_defaults[k]);
+      gains[k] = gain_defaults[k];
+    }
+  }
+  float pi_p_ = static_cast<float>(gains[0]);
+  float pi_i_ = static_cast<float>(gains[1]);
+  float pi_d_ = static_cast<float>(gains[2]);
   linear_covariance = declare_number_("linear_covariance", LIN_COVAR_DEFAULT);
   yaw_covariance = declare_number_("yaw_covariance", YAW_COVAR_DEFAULT);
   pose_linear_covariance =
@@ -1823,6 +1835,17 @@ void RobotDriver::setup_pro_fw_params() {
   host_ff_.ks_r_rev = declare_number_("host_ff.ks_r_rev", 0.0);
   host_ff_.kv_l = declare_number_("host_ff.kv_l", 0.0);
   host_ff_.kv_r = declare_number_("host_ff.kv_r", 0.0);
+  /* the same check as a run-time set: kS 0..3000 (the firmware's KS range), kV 0..20000 */
+  for (auto &f : {std::make_pair("ks_l", &host_ff_.ks_l), std::make_pair("ks_r", &host_ff_.ks_r),
+                  std::make_pair("ks_l_rev", &host_ff_.ks_l_rev),
+                  std::make_pair("ks_r_rev", &host_ff_.ks_r_rev),
+                  std::make_pair("kv_l", &host_ff_.kv_l), std::make_pair("kv_r", &host_ff_.kv_r)}) {
+    if (!pro_host_ff_value_ok(f.first, *f.second)) {
+      RCLCPP_ERROR(get_logger(), "host_ff.%s %f outside [0, %.0f], using 0", f.first, *f.second,
+                   f.first[1] == 's' ? PRO_HOST_KS_MAX : PRO_HOST_KV_MAX);
+      *f.second = 0.0;
+    }
+  }
   pro->set_host_feedforward(host_ff_);
   /* turn shaping: real yaw / track-speed yaw (4WD 0.61, tracks ~0.98), command compensation
    * and the spin cap per side (m/s, 0 = off); all settable at run time */
@@ -2159,11 +2182,11 @@ rcl_interfaces::msg::SetParametersResult RobotDriver::on_pro_parameters(
       }
       const double v = p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE
                            ? p.as_double() : static_cast<double>(p.as_int());
-      if (!std::isfinite(v) || v < 0.0 || v > 20000.0) {
-        fail(name + " must be in [0, 20000]");
+      const std::string k = name.substr(8);
+      if (!pro_host_ff_value_ok(k, v)) {
+        fail(name + (k.rfind("ks", 0) == 0 ? " must be in [0, 3000]" : " must be in [0, 20000]"));
         break;
       }
-      const std::string k = name.substr(8);
       double *field = k == "ks_l" ? &host_ff_.ks_l : k == "ks_r" ? &host_ff_.ks_r
                     : k == "ks_l_rev" ? &host_ff_.ks_l_rev : k == "ks_r_rev" ? &host_ff_.ks_r_rev
                     : k == "kv_l" ? &host_ff_.kv_l : k == "kv_r" ? &host_ff_.kv_r : nullptr;
