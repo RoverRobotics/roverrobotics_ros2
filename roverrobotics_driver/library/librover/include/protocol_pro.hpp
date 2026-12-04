@@ -125,6 +125,20 @@ enum ProPowerSupplyStatus {
  * current register is used: the board's battery current readings do not
  * change while charging on the dock (they measure discharge only). */
 ProPowerSupplyStatus pro_power_supply_status(long charger_state, double percentage);
+/* The board is booting (FW 20004+, reg 100 phases CAPS / BOOT after a start
+ * or a restart): its battery and charger registers may still read 0 */
+bool pro_board_booting(const ProBoardInfo &b);
+/* BatteryState.voltage from reg 24 (section A): NaN unless the build reads
+ * reg 24 as the battery voltage, the reading is fresh, the board is not
+ * booting and it is not 0 (the firmware's value before its first sample) */
+double pro_battery_volts(const robotData &d, const ProBatteryCalibration &cal,
+                         bool reg24_is_voltage, bool booting);
+/* BatteryState.power_supply_status: pro_power_supply_status() of a fresh
+ * reg 38, UNKNOWN while the board is booting or reg 38 reads 0 (the
+ * firmware's value before its first charger read: neither on nor off the
+ * dock) */
+ProPowerSupplyStatus pro_battery_supply_status(const robotData &d, bool booting,
+                                               double percentage);
 std::string pro_cl_flag_names(long flags);
 /* a layout with the 20008-cl features (ids 32..45): 0x012E or 0x0130 */
 bool pro_fw_layout_has_cl(long layout);

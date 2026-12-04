@@ -307,6 +307,26 @@ ProPowerSupplyStatus pro_power_supply_status(long charger_state, double percenta
   return PRO_SUPPLY_DISCHARGING;
 }
 
+bool pro_board_booting(const ProBoardInfo &b) {
+  return b.applicable &&
+         (b.phase == ProBoardInfo::PHASE_CAPS || b.phase == ProBoardInfo::PHASE_BOOT);
+}
+
+double pro_battery_volts(const robotData &d, const ProBatteryCalibration &cal,
+                         bool reg24_is_voltage, bool booting) {
+  const long counts = d.pro_battery_counts[0];
+  if (!reg24_is_voltage || booting || !d.pro_battery_fresh[0] || counts <= 0) {
+    return std::nan("");
+  }
+  return cal.volts(0, counts);
+}
+
+ProPowerSupplyStatus pro_battery_supply_status(const robotData &d, bool booting,
+                                               double percentage) {
+  if (booting || !d.pro_charger_fresh || d.pro_charger_state == 0) return PRO_SUPPLY_UNKNOWN;
+  return pro_power_supply_status(d.pro_charger_state, percentage);
+}
+
 std::string pro_cl_flag_names(long flags) {
   static const char *const names[9] = {"slew_integration", "start_without_p", "stick",
                                        "dir_glitch",       "thermal_derate",  "bat_ilim",
@@ -798,18 +818,24 @@ void ProProtocolObject::fill_freshness(
       data.battery_age_ms = -1;
       break;
   }
-  data.pro_battery_age_ms[0] = register_age_ms(REG_PWR_BAT_VOLTAGE_A, now);
-  data.pro_battery_age_ms[1] = register_age_ms(REG_PWR_BAT_VOLTAGE_B, now);
-  // reg 38: fresh within a few periods of its poll rate (5 s at the least)
-  data.pro_charger_age_ms = register_age_ms(REG_MOTOR_CHARGER_STATE, now);
-  double charger_hz = poll_.rates().slow_hz;
-  if (poll_.polls(REG_MOTOR_CHARGER_STATE)) {
-    charger_hz = std::min(charger_hz, poll_.rate_of(REG_MOTOR_CHARGER_STATE));
+  // regs 24/26/38 (slow group): fresh within a few periods of their poll
+  // rate (5 s at the least) while the link is up
+  auto slow_fresh = [&](uint8_t reg, long age_ms) {
+    double hz = poll_.rates().slow_hz;
+    if (poll_.polls(reg)) hz = std::min(hz, poll_.rate_of(reg));
+    const double stale_ms =
+        std::max(5000.0, hz > 0.0 ? STALE_PERIODS_ * 1000.0 / hz : 5000.0);
+    return link_up(now) && age_ms >= 0 && age_ms <= stale_ms;
+  };
+  const uint8_t battery_reg[2] = {REG_PWR_BAT_VOLTAGE_A, REG_PWR_BAT_VOLTAGE_B};
+  for (int i = 0; i < 2; i++) {
+    const long age = register_age_ms(battery_reg[i], now);
+    data.pro_battery_age_ms[i] = age;
+    data.pro_battery_fresh[i] = slow_fresh(battery_reg[i], age);
   }
-  const double charger_stale_ms =
-      std::max(5000.0, charger_hz > 0.0 ? STALE_PERIODS_ * 1000.0 / charger_hz : 5000.0);
-  data.pro_charger_fresh = link_up(now) && data.pro_charger_age_ms >= 0 &&
-                           data.pro_charger_age_ms <= charger_stale_ms;
+  const long charger_age = register_age_ms(REG_MOTOR_CHARGER_STATE, now);
+  data.pro_charger_age_ms = charger_age;
+  data.pro_charger_fresh = slow_fresh(REG_MOTOR_CHARGER_STATE, charger_age);
   // a few periods of the RPM target, or of the scaled rate if that is slower
   double rpm_hz = poll_.rates().rpm_hz;
   if (poll_.polls(REG_MOTOR_FB_RPM_LEFT)) {
@@ -1508,7 +1534,13 @@ void ProProtocolObject::resolve_firmware(ProFirmwareInfo::Family family,
  * aliases right RPM on 1.0.9/20002, is stale data on 2.0.0 and 0x8000 on
  * 20003. Regs 28/30 (EncoderInterval) are decoded into nothing, so they are
  * not polled; 28 is still read by the alias probe. Regs 26 (section B
- * voltage) and 38 (dock charger state) are in the slow group.
+ * voltage) and 38 (dock charger state) are in the slow group on every
+ * identified build: the UART register switch of every firmware source at
+ * hand (1.0.9, 2.0.0, 2.0.2, 20002, 20004, 20006, 20008, 20009) answers 26 with
+ * REG_PWR_BAT_VOLTAGE.b (the section B ADC average, next to .a for reg 24)
+ * and 38 with REG_MOTOR_CHARGER_STATE (the dock charger's I2C3 word), both
+ * below 60, so the legacy "% 60" alias does not touch them. An unknown build
+ * (conservative or blocked) does not poll them.
  */
 void ProProtocolObject::apply_profile() {
   static const std::vector<uint8_t> legacy_poll = {
@@ -1518,6 +1550,13 @@ void ProProtocolObject::apply_profile() {
       REG_PWR_BAT_VOLTAGE_A,     REG_MOTOR_FLIPPER_ANGLE,
       REG_FLIPPER_FB_POSITION_POT1, REG_FLIPPER_FB_POSITION_POT2,
       REG_PWR_BAT_VOLTAGE_B,     REG_MOTOR_CHARGER_STATE};
+  // an unknown build: only what the driver needs to drive and identify it
+  static const std::vector<uint8_t> unknown_poll = {
+      REG_MOTOR_FB_RPM_LEFT,     REG_MOTOR_FB_RPM_RIGHT,
+      REG_MOTOR_FB_CURRENT_LEFT, REG_MOTOR_FB_CURRENT_RIGHT,
+      REG_MOTOR_TEMP_LEFT,       REG_MOTOR_TEMP_RIGHT,
+      REG_PWR_BAT_VOLTAGE_A,     REG_MOTOR_FLIPPER_ANGLE,
+      REG_FLIPPER_FB_POSITION_POT1, REG_FLIPPER_FB_POSITION_POT2};
   fw_.override_used = false;
   fw_.motion_allowed = true;
   switch (fw_.family) {
@@ -1570,7 +1609,7 @@ void ProProtocolObject::apply_profile() {
       break;
     }
     default:
-      fw_.poll_registers = legacy_poll;
+      fw_.poll_registers = unknown_poll;
       if (allow_unknown_firmware_) {
         // what every known build with all-edge capture needs
         fw_.profile = "conservative";
