@@ -344,7 +344,7 @@ All four default to ``1.0``. Use them to compensate for a wheel that runs fast o
 
 | Parameter | Description |
 | --- | --- |
-| ``max_velocity_step`` | Maximum reduction in linear velocity per 50 ms cycle, applied to forward motion only. Limits how sharply the robot decelerates when a command drops. **0.75 on every robot**, chosen by testing on hardware: the earlier 0.05 made the robot coast noticeably after the stick was released. On the CAN robots the motor library also caps acceleration at 5 m/s^2 relative to the measured speed, and that cap is the one in effect at any value above about 0.25, so small changes here have no effect. |
+| ``max_velocity_step`` | Maximum reduction in linear velocity per 50 ms cycle, applied to forward motion only. Limits how sharply the robot decelerates when a command drops. **0.75 on every CAN robot**, chosen by testing on hardware (the Rover Pro uses 0.2 and applies it to reversing too; see *Key settings in ``pro_config.yaml``* under [Rover Pro](#rover-pro)): the earlier 0.05 made the robot coast noticeably after the stick was released. On the CAN robots the motor library also caps acceleration at 5 m/s^2 relative to the measured speed, and that cap is the one in effect at any value above about 0.25, so small changes here have no effect. |
 | ``cmd_vel_timeout_sec`` | If no new message arrives on the velocity topic within this period, the velocity targets are zeroed and the robot ramps to a stop. Defaults to ``0.3``. |
 | ``boot_grace_sec`` | How long after the driver starts it waits for the robot's first data before treating silence as a fault. Defaults to ``5.0``; ``0`` restores the old behaviour of failing immediately. The driver starts with the machine, while the motor controllers are still powering on, and it used to shut the whole robot software down if its first check found no data yet. This window applies **only before the first message ever arrives** - once the robot has sent data, a later loss is still reported immediately. |
 | ``estop_release_deadband`` | After the software emergency stop is released, commands are ignored until the control is back near neutral, and this is the threshold for "near neutral" in m/s and rad/s. Defaults to ``0.1``, below any deliberate stick input. Prevents a release from re-applying a command the operator is still holding. |
@@ -747,20 +747,24 @@ The driver reads the firmware build (BuildNO) and the board's parameter layout a
 | 20006 | 0x0117 | Start-up stage register (the driver holds the motors until the board reports ready), fast restart, a board reset no longer browns out the computer, flipper calibration offset as a parameter | As 20005, plus ``fw.flipper_offset``. |
 | 20007 | 0x0120 (32 parameters) | Wide closed-loop speed range, time-based open-loop ramp, battery-overcurrent back-off and latch, temperature and fan monitoring, fan floor while driving, motor current registers, the first battery section's state of charge readable | Adds ``fw.ol_ramp``, ``fw.u_slew``, the ``fw_protection`` back-off and fan values, ``pro_bytes_per_mps`` down to 28.2, the ``thermal``, ``battery protection`` and ``i2c2`` statuses in ``/diagnostics`` and ``~/controller_state`` fields 20–25. ``fw.sp_accel`` must be 2000–32000 (0 is refused). |
 | **20008 (closed-loop release, pending)** | 0x012E (46 parameters) | Closed-loop precision: multi-edge speed estimate, running-friction and acceleration feedforward, gain schedule options; default ``KP`` 250 | Adds ``fw.est_edges`` … ``fw.cl_flags`` (ids 32–45), the ``fw_profile`` A/B switch and ``~/controller_state`` fields 26–28. **Still a release candidate**: it becomes the 20008 release only after the ground tests pass. |
+| 20009 | 0x0130 (48 parameters) | Everything in 20008, plus: new closed-loop options in ``CL_FLAGS`` bits 2–7 (all off by default, see *Closed-loop options*), a flipper ramp parameter, a battery soft limit, a higher default for the speed-sensor fault threshold (``TACH_FAULT_U`` 400 instead of 150), and new read-only registers (speed-sensor direction changes, break-away kicks, a boot record of the battery and fan start-up, I2C2 bus clears, thermal and low-voltage derate, fan speed) | Adds ``fw.flip_ramp`` (id 46), ``fw_protection.bat_ilim_pct`` (id 47), ``CL_FLAGS`` values up to 255 (511 on builds with the low-voltage derate), the ``fw_layout_0130`` block, the ``fw_profile`` A/B switch, and the 20009 values in ``/diagnostics`` (see *Rover Pro diagnostics*). |
 | Any other build (for example 10008, 40621) | — | Unknown | **Motors held stopped**, ERROR in ``/diagnostics``. ``allow_unknown_firmware: true`` drives it on a conservative profile at your own risk. |
 
 What each control mode needs:
 
-| Feature | 20003 and older | 20004–20006 | 20007 | 20008 (pending) |
-| --- | --- | --- | --- | --- |
-| ``open_loop``, ``host_closed_loop`` | yes | yes | yes | yes |
-| ``firmware_closed_loop`` | no (falls back to open loop) | yes | yes | yes |
-| Firmware parameters written from ``pro_config.yaml`` | no | ids 0–22 | ids 0–31 | ids 0–45 |
-| Per-firmware override block | — | ``fw_layout_0117`` | ``fw_layout_0120`` | ``fw_layout_012e`` |
-| ``fw.kp`` / ``fw.meas_alpha`` the shipped ``pro_config.yaml`` gives this board | — | 150 / 0 | 150 / 800 | 250 / 0 |
-| Closed-loop range (``125 / pro_bytes_per_mps`` m/s) | — | ``pro_bytes_per_mps`` ≥ 47 | ≥ 28.2 | ≥ 28.2 |
-| ``fw.flipper_offset`` | no | 20006 only | yes | yes |
-| ``fw_profile`` (A/B against the 20007 controller) | no | no | no | yes |
+| Feature | 20003 and older | 20004–20006 | 20007 | 20008 (pending) | 20009 |
+| --- | --- | --- | --- | --- | --- |
+| ``open_loop``, ``host_closed_loop`` | yes | yes | yes | yes | yes |
+| ``firmware_closed_loop`` | no (falls back to open loop) | yes | yes | yes | yes |
+| Firmware parameters written from ``pro_config.yaml`` | no | ids 0–22 | ids 0–31 | ids 0–45 | ids 0–47 |
+| Per-firmware override block | — | ``fw_layout_0117`` | ``fw_layout_0120`` | ``fw_layout_012e`` | ``fw_layout_012e``, then ``fw_layout_0130`` |
+| ``fw.kp`` / ``fw.meas_alpha`` the shipped ``pro_config.yaml`` gives this board | — | 150 / 0 | 150 / 800 | 250 / 0 | 250 / 0 |
+| ``fw.tach_fault_u`` the shipped ``pro_config.yaml`` gives this board | — | 150 | 150 | 150 | 400 |
+| ``fw.cl_flags`` range (see *Closed-loop options*) | — | — | — | 0–3 | 0–255 (0–511 with the low-voltage derate) |
+| Closed-loop range (``125 / pro_bytes_per_mps`` m/s) | — | ``pro_bytes_per_mps`` ≥ 47 | ≥ 28.2 | ≥ 28.2 | ≥ 28.2 |
+| ``fw.flipper_offset`` | no | 20006 only | yes | yes | yes |
+| ``fw.flip_ramp``, ``fw_protection.bat_ilim_pct`` | no | no | no | no | yes |
+| ``fw_profile`` (A/B against the 20007 controller) | no | no | no | yes | yes |
 
 **Where to get the firmware:** TBD. Builds 20003 and later are not published yet; this section will link to the release files once they are.
 
@@ -816,14 +820,16 @@ Whatever the mode, the board's communication watchdog stops the tracks about 0.3
 | Parameter | Description |
 | --- | --- |
 | ``control_mode`` | See *Control modes*. Settable at run time, robot stopped. |
-| ``max_velocity_step`` | Largest drop in commanded speed per 50 ms when slowing or reversing. ``0.10`` = 2.0 m/s², so reversals are graceful instead of instant. |
-| ``max_linear_acceleration`` / ``max_angular_acceleration`` / ``max_angular_deceleration`` | Ramp limits: 1.5 m/s², 6.0 rad/s² and 8.0 rad/s². ``0`` = unlimited. Settable at run time. |
+| ``max_velocity_step`` | Largest drop in commanded speed per 50 ms when slowing or reversing. ``0.2`` = 4 m/s², so reversals are quick but not instant. ``0`` = unlimited. |
+| ``max_linear_acceleration`` / ``max_angular_acceleration`` / ``max_angular_deceleration`` | Ramp limits: 1.5 m/s² when speeding up, 15.0 rad/s² while a turn builds up, and ``0`` (unlimited) when a turn slows or reverses, so the robot stops turning as soon as you let go. ``0`` = unlimited. Settable at run time. |
 | ``speed_ceiling_enabled``, ``linear_top_speed``, ``angular_top_speed`` | Driver speed ceiling (1.5 m/s, 4.84 rad/s when enabled). The current file has the ceiling **off** for tuning; release values TBD. |
+| ``pro_setpoint_dither`` | ``firmware_closed_loop`` only (start-up only). The board takes whole command bytes, 0.020 m/s per track, so slow turns on the spot are rounded (0.1 rad/s asks for 0.020 m/s per track instead of 0.030). ``true`` carries the rounding left-over to the next frame, so the bytes alternate (for example 0.02 / 0.04 m/s) and the average is the commanded speed. Default ``false`` until it is tested on the ground. |
 | ``pro_bytes_per_mps`` | Closed-loop speed range in ``firmware_closed_loop`` (start-up only). ``0`` = 50 bytes per m/s (2.5 m/s at full command). ``40`` gives 3.1 m/s. Below 47 needs FW 20007 or later. Open loop and host closed loop always use 50. |
 | ``fw.*`` | Firmware controller parameters, in firmware units (gains, feedforward, setpoint slews, speed-sensor timeouts, …). Written to the board's RAM at every start and after every board reset, then read back; a value outside the board's own range is not written and gives an ERROR. Live: ``ros2 param set /roverrobotics_driver fw.kp 180`` (robot stopped). |
-| ``fw_layout_0117`` / ``fw_layout_0120`` / ``fw_layout_012e`` | Per-firmware replacements for individual ``fw.*`` values, applied only on a board with that parameter layout (20004–20006 / 20007 / 20008). Shipped: ``meas_alpha: 0`` on 0117; ``meas_alpha: 0`` and ``kp: 250`` on 012e. ``ros2 param get`` shows what the connected board actually gets. |
-| ``fw_profile`` | FW 20008 only: ``configured`` (default) or ``20007``, which runs the 20007 controller on the same flash for an A/B comparison. Robot stopped. |
-| ``allow_firmware_protection_params`` / ``fw_protection.*`` | Protection limits (watchdog, battery-overcurrent trip, back-off, fan profile). Written only when this is ``true``; otherwise the board keeps its own values and ``/diagnostics`` shows both. Default ``false``. |
+| ``fw_layout_0117`` / ``fw_layout_0120`` / ``fw_layout_012e`` / ``fw_layout_0130`` | Per-firmware replacements for individual ``fw.*`` values, applied only on a board with that parameter layout (20004–20006 / 20007 / 20008 / 20009). A 20009 board gets the ``fw_layout_012e`` values first, then the ``fw_layout_0130`` ones. Shipped: ``meas_alpha: 0`` on 0117; ``meas_alpha: 0`` and ``kp: 250`` on 012e; ``tach_fault_u: 400`` on 0130. ``ros2 param get`` shows what the connected board actually gets. |
+| ``fw.cl_flags`` | Closed-loop options, one bit each; see *Closed-loop options* below. Shipped: ``3`` (bits 0 and 1). |
+| ``fw_profile`` | FW 20008 and 20009 only: ``configured`` (default) or ``20007``, which runs the 20007 controller on the same flash for an A/B comparison. Robot stopped. |
+| ``allow_firmware_protection_params`` / ``fw_protection.*`` | Protection limits (watchdog, battery-overcurrent trip, back-off, fan profile, and on 20009 the battery soft limit ``bat_ilim_pct``, 80 % of the trip level, used only with ``cl_flags`` bit 5). Written only when this is ``true``; otherwise the board keeps its own values and ``/diagnostics`` shows both. Default ``false``. |
 | ``allow_firmware_param_save`` | Allows ``~/save_firmware_params`` to store the current values in the board's flash. Default ``false``; the YAML is the source of truth and is re-applied at every start. ``~/factory_reset_firmware_params`` loads the firmware defaults into RAM only. |
 | ``allow_unknown_firmware`` | ``false`` holds the motors stopped on an unrecognised build. |
 | ``tracking_*``, ``stall_*``, ``monitor_settle_s`` | Tracking and stall monitor, every mode: a WARN when a track runs far from its command, or is commanded but not moving (blocked track, open-loop dead band). Report only. |
@@ -832,6 +838,23 @@ Whatever the mode, the board's communication watchdog stops the tracks about 0.3
 | ``pro_poll_rate_hz`` and ``pro_poll_*`` | Serial frames per second and how they are shared between registers. Keep ``pro_poll_rate_hz`` between 20 and 150; the board answers about 245 frames/s. The file has 150 for tuning; 110 meets the open-loop targets (release value TBD). |
 | ``thermal_warn_c`` / ``thermal_error_c`` / ``fan_fault_s`` | FW 20007 and later: temperature WARN / ERROR thresholds (45 / 55 °C) and how long the fan may lag its command before an ERROR. |
 | ``trim_topic`` | Runtime steering trim, ``/trim_event``. |
+
+### Closed-loop options (``fw.cl_flags``)
+
+``fw.cl_flags`` switches optional parts of the firmware speed controller on and off, one bit each. Add up the values of the bits you want: for example ``3`` = bits 0 and 1, ``15`` = bits 0 to 3. In ``/diagnostics`` the ``rover_pro: controller`` status shows the value as ``cl_flags`` and the names of the bits that are on as ``cl_flags_bits``.
+
+| Bit | Value | Name in ``cl_flags_bits`` | Firmware | What it does |
+| --- | --- | --- | --- | --- |
+| 0 | 1 | ``slew_integration`` | 20008 and later | Slew-aware integration in the controller's integral term. Off = the 20007 integration. |
+| 1 | 2 | ``start_without_p`` | 20008 and later | Start without the proportional (P) term. Off = the 20007 start. |
+| 2 | 4 | ``stick`` | 20009 | Stick-slip hold and break-away kick: a short push to get a stuck track moving at low speed (with learning). |
+| 3 | 8 | ``dir_glitch`` | 20009 | Direction glitch filter: a direction change of the speed sensor that lasts one edge is ignored. |
+| 4 | 16 | ``thermal_derate`` | 20009 | Thermal derate: the drive power is capped from 60 °C. |
+| 5 | 32 | ``bat_ilim`` | 20009 | Battery soft limit: the drive power is capped before the battery-overcurrent trip, at ``fw_protection.bat_ilim_pct`` of the trip level. |
+| 6 | 64 | ``voltage_ff`` | 20009 | Voltage-compensated feedforward: the feedforward is scaled by the battery voltage. |
+| 7 | 128 | ``timer4_sched`` | 20009 | Runs the speed loop from a hardware timer at a steady 100 Hz. |
+
+The shipped value is ``3``. On 20009 the new bits 2–7 are all off by default and stay off until they are tested on the ground. A 20008 board only accepts 0–3, so a 20009-only value goes in the ``fw_layout_0130`` block (for example ``cl_flags: 15``), not in ``fw``. Later 20009 builds also have bit 8 (value 256, ``lowv_derate``): the drive power is capped when a battery section drops below 13.2 V.
 
 ### Teleop on the Rover Pro (PS5)
 
@@ -861,17 +884,18 @@ The D-pad step sizes and ceilings in ``pro_config.yaml`` (``lin_increment``, ``a
 
 - **Watch the controller.** ``ros2 topic echo /roverrobotics_driver/controller_state`` publishes setpoint, measured speed, effort and integral per track at 20 Hz in every mode, with the same layout; the field names are in ``layout.dim[0].label``. Fields 2–13 are NaN while the link is down or the data is stale (field 19 ``valid`` = 0).
 - **Tune live, then keep it in the YAML.** ``fw.*``, ``host_ff.*``, ``motor_control_*_gain``, the ramp limits and the monitor thresholds can all be set with ``ros2 param set`` while the robot is stopped. A live ``fw.*`` change goes to the board's RAM only. Copy the values you keep into ``pro_config.yaml``: it is the source of truth and is written to the board at every start.
-- **One controller at a time.** Tune the firmware controller in ``firmware_closed_loop`` (``fw.kp``, ``fw.ki``, ``fw.ks_*``, ``fw.kv_*``, and on 20008 ``fw.ks_run_*``, ``fw.ka``), or the host controller in ``host_closed_loop`` (``motor_control_*_gain``, ``host_ff.*``, in the same units as the firmware's ``ks`` / ``kv``).
+- **One controller at a time.** Tune the firmware controller in ``firmware_closed_loop`` (``fw.kp``, ``fw.ki``, ``fw.ks_*``, ``fw.kv_*``, and on 20008 and 20009 ``fw.ks_run_*``, ``fw.ka``), or the host controller in ``host_closed_loop`` (``motor_control_*_gain``, ``host_ff.*``, in the same units as the firmware's ``ks`` / ``kv``).
 - **Values for one firmware only** go in that firmware's ``fw_layout_*`` block, so the other builds keep theirs.
-- **A/B on 20008:** ``ros2 param set /roverrobotics_driver fw_profile 20007`` and back to ``configured`` compares the two controllers on one flash.
+- **A/B on 20008 and 20009:** ``ros2 param set /roverrobotics_driver fw_profile 20007`` and back to ``configured`` compares the two controllers on one flash.
 - For telemetry-heavy tuning runs, raise ``pro_poll_telemetry_min_share`` (0.7) so the controller registers are read more often.
 - Track-speed calibration (kinematics, effective track width) and the final ground tuning are not finished (TBD); the shipped feedforward values come from jack measurements.
 
 ### Rover Pro diagnostics
 
-<!-- Placeholder: the Rover Pro /diagnostics catalogue (status list, exact messages, first actions) goes here once the split statuses are implemented. -->
+The Rover Pro publishes one ``/diagnostics`` status per area, named ``rover_pro: <area>``, ``diagnostics_pro_hz`` times a second (2 Hz). Each status says what is wrong and how bad it is, carries an ``action`` value (what to check first), and always carries its key values, even when everything is OK, so a recording shows the trend before a fault.
 
-**This subsection is a placeholder (TBD).** The Rover Pro ``/diagnostics`` output is being reorganised so that ``/diagnostics`` alone says what is wrong, how bad it is and what to check first. Each area will get its own status, grouped under ``Rover Pro/…`` for ``rqt_robot_monitor``, and each status will always carry its key values, even when OK, so a recording shows the trend before a fault:
+- **One screen:** ``ros2 run roverrobotics_driver rover_pro_doctor``.
+- **Tree view:** ``ros2 launch roverrobotics_driver pro.launch.py diagnostics_aggregator:=true``, then ``rqt_robot_monitor``; the statuses appear as ``Rover Pro/link``, ``Rover Pro/board``, and so on.
 
 | Status | Covers |
 | --- | --- |
@@ -888,9 +912,20 @@ The D-pad step sizes and ceilings in ``pro_config.yaml`` (``lin_increment``, ``a
 | ``odometry`` | Odometry paused or stale |
 | ``polling`` | Register rates below target |
 
-The exact message for each fault, its level and the first thing to check: **to be filled in**.
+The driver also publishes the older statuses (``diagnostics_legacy: true``, read by scripts): ``roverrobotics_driver: drivetrain`` (why the robot will or will not move, ``control_mode``, ``speed_regulated``, the tracking and stall monitor), ``roverrobotics_driver: firmware controller`` (1 Hz: settings table status, faults, every firmware parameter as value, range, default and target), and on FW 20007 and later ``roverrobotics_driver: thermal``, ``roverrobotics_driver: battery protection`` and ``roverrobotics_driver: i2c2``.
 
-Until then the driver publishes ``roverrobotics_driver: drivetrain`` (why the robot will or will not move, ``control_mode``, ``speed_regulated``, the tracking and stall monitor), ``roverrobotics_driver: firmware controller`` (1 Hz: settings table status, faults, every firmware parameter as value, range, default and target), and on FW 20007 and later ``roverrobotics_driver: thermal``, ``roverrobotics_driver: battery protection`` and ``roverrobotics_driver: i2c2``.
+#### Extra values on firmware 20009
+
+A 20009 board reports more, and these values appear only on a 20009 board (empty when a register has not been read yet):
+
+| Status | Values | When it warns |
+| --- | --- | --- |
+| ``drive_left`` / ``drive_right`` | ``diro_changes``, ``diro_changes_per_s`` (speed-sensor direction changes), ``diro_glitches_forgiven``, ``diro_glitches_per_s`` (one-edge changes ignored by ``cl_flags`` bit 3), ``breakaway_kicks`` (``cl_flags`` bit 2), ``tach_interval_probe`` | WARN when the direction flickers faster than ``diag_fw9_diro_warn_hz`` (``0`` = off, the default): the speed reading can drop to 0 at low speed. |
+| ``controller`` | ``cl_flags``, ``cl_flags_bits``, ``ff_voltage_scale`` (``cl_flags`` bit 6), ``loop_samples_per_s`` (100 = no sample lost), ``flipper_reversals_zero_first``, ``a3930_flags``, ``a3930_flag_changes`` (motor driver chip flags) | WARN when the voltage feedforward has no valid battery voltage, when the timer-driven loop (bit 7) loses samples, or when a motor driver fault flag changes. |
+| ``battery`` | ``boot_power_bus_path``, ``boot_battery_name_a`` / ``_b`` (what the board saw at boot), ``soft_limit``, ``soft_limit_cap_duty``, ``soft_limit_engagements`` (bit 5), ``lowv_derate``, ``lowv_cap_duty``, ``lowv_state`` (low-voltage derate), ``oc_counter_now``, ``oc_counter_max_seen`` (how close the battery-overcurrent trip came, out of 11), ``test_hook``, ``test_hook_injections``, ``last_trip_injected`` | WARN when the battery was not recognised at boot, the soft limit or low-voltage derate caps the drive, the battery is low, the overcurrent counter reached 8, or the bench test hook is unlocked or caused the last trip. |
+| ``thermal`` | ``fan_startup_status``, ``fan_startup``, ``fan_startup_retries``, ``fan_late_burst``, ``fan_startup_wait_ms`` (fan start-up at boot), ``fan_tach``, ``fan_rotation``, ``fan_boot_rotation_s`` (fan speed sensor), ``fan_chip_reg1c``, ``i2c2_bus_clears``, ``i2c2_errors_total``, ``i2c2_timeouts_total``, ``i2c2_bus_state``, ``thermal_derate``, ``thermal_cap_duty``, ``thermal_effective_c`` (bit 4) | ERROR when the fan start-up failed, the fan is not spinning, the fan controller cannot be reached, or the thermal derate has no valid temperature. WARN when an I2C2 line stays stuck, the bus is cleared more than ``diag_fw9_i2c2_clears_warn_per_min`` times a minute, or the thermal derate limits the drive. ``fan_rotation: tach_unavailable`` means the fan's speed sensor does not report on this robot; that is not a fault. |
+
+The legacy ``roverrobotics_driver: firmware controller`` status also shows ``speed_plausibility_rejects_left`` / ``_right``: readings the firmware's speed check rejected since boot (counts to 31, then starts again at 0).
 
 ### Rover Pro troubleshooting
 
