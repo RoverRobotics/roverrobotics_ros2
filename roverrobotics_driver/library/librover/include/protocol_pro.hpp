@@ -106,6 +106,25 @@ struct ProBatteryCalibration {
   /* section 0 (A, reg 24) or 1 (B, reg 26) in volts; NaN without a reading */
   double volts(int section, long counts) const;
 };
+/* reg 38 (charger state): the firmware reads the docking station's charger
+ * over I2C3 and stores 0xDADA while the robot sits on the dock (it then feeds
+ * the bus from one section at a time, alternating). Off the dock it reads
+ * 0xFFFF (no charger device); only 0xDADA means docked */
+constexpr long PRO_CHARGER_ON_DOCK = 0xDADA;
+/* sensor_msgs/BatteryState power_supply_status values */
+enum ProPowerSupplyStatus {
+  PRO_SUPPLY_UNKNOWN = 0,
+  PRO_SUPPLY_CHARGING = 1,
+  PRO_SUPPLY_DISCHARGING = 2,
+  PRO_SUPPLY_NOT_CHARGING = 3,
+  PRO_SUPPLY_FULL = 4,
+};
+/* BatteryState.power_supply_status from reg 38. charger_state < 0 = no fresh
+ * reading. On the dock: CHARGING, FULL from 100 %. Any other value: the robot
+ * runs from its packs (the dock is its only supply), so DISCHARGING. No
+ * current register is used: the board's battery current readings do not
+ * change while charging on the dock (they measure discharge only). */
+ProPowerSupplyStatus pro_power_supply_status(long charger_state, double percentage);
 std::string pro_cl_flag_names(long flags);
 /* a layout with the 20008-cl features (ids 32..45): 0x012E or 0x0130 */
 bool pro_fw_layout_has_cl(long layout);

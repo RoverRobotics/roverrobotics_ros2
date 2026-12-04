@@ -986,6 +986,12 @@ class ProDiagnostics {
       e.add("battery_" + side + "_counts", pro_num(counts));
       e.add("battery_volts_per_count_" + side, pro_fmt("%.5f", cal.volts_per_count[i]));
     }
+    /* reg 38: the dock's charger (0xDADA = on the dock, charging) */
+    const long charger = d.pro_charger_state;
+    e.add("on_dock_charging", !d.pro_charger_fresh ? "" : pro_bool(charger == PRO_CHARGER_ON_DOCK));
+    char raw[24] = "";
+    if (charger >= 0) std::snprintf(raw, sizeof(raw), "0x%04lx", charger);
+    e.add("charger_state_raw", raw);
     const bool bits = telemetry_bits(in);
     e.add("low_voltage_flag", bits ? pro_bool(b.faults_live & ProBoardInfo::LF_LOW_VOLTAGE) : "");
     e.add("overcurrent_flag", bits ? pro_bool(b.faults_live & ProBoardInfo::LF_BAT_OC) : "");
@@ -1024,8 +1030,10 @@ class ProDiagnostics {
       i2c2_items(3, e);
     }
     fw9_battery(in, e);
-    const std::string pct_text = std::string("; percentage from ") +
-                                 (pct.from_soc ? "SMBus SOC" : "the voltage map (swings with load)");
+    const std::string pct_text =
+        std::string("; percentage from ") +
+        (pct.from_soc ? "SMBus SOC" : "the voltage map (swings with load)") +
+        (d.pro_charger_fresh && charger == PRO_CHARGER_ON_DOCK ? "; on the dock, charging" : "");
     e.finish(oc ? battery_.ok_message(b) + pct_text
                 : "ok (no battery protection registers on this firmware" + pct_text + ")");
     return e;

@@ -1101,16 +1101,20 @@ void RobotDriver::publish_robot_status() {
     }
     battery_msg.current = robot_data_.battery2_current;
 
-    // the Pro's battery board reports pack current
-    if (battery_msg.percentage >= 100.0f) {
-      battery_msg.power_supply_status = sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_FULL;
-    } else if (battery_msg.current < -0.1f) {
-      battery_msg.power_supply_status = sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_CHARGING;
-    } else if (battery_msg.current > 0.1f) {
-      battery_msg.power_supply_status = sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_DISCHARGING;
-    } else {
-      battery_msg.power_supply_status = sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_NOT_CHARGING;
-    }
+    /* reg 38 = 0xDADA: on the dock, charging (FULL from 100 %); any other
+     * value (0xFFFF off the dock) means the packs supply the robot:
+     * DISCHARGING; no fresh reg 38: UNKNOWN. No current register is used: the
+     * board's battery currents do not change while charging on the dock. */
+    static_assert(PRO_SUPPLY_CHARGING ==
+                      sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_CHARGING &&
+                  PRO_SUPPLY_DISCHARGING ==
+                      sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_DISCHARGING &&
+                  PRO_SUPPLY_FULL == sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_FULL &&
+                  PRO_SUPPLY_UNKNOWN == sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_UNKNOWN,
+                  "ProPowerSupplyStatus follows sensor_msgs/BatteryState");
+    battery_msg.power_supply_status = static_cast<uint8_t>(pro_power_supply_status(
+        robot_data_.pro_charger_fresh ? robot_data_.pro_charger_state : -1,
+        battery_msg.percentage));
   }
 
   battery_soc_publisher_->publish(battery_msg);

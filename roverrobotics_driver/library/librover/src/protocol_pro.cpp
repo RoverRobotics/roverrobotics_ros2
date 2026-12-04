@@ -299,6 +299,14 @@ double ProBatteryCalibration::volts(int section, long counts) const {
   return pro_vcell_volts(counts, volts_per_count[section]);
 }
 
+ProPowerSupplyStatus pro_power_supply_status(long charger_state, double percentage) {
+  if (charger_state < 0) return PRO_SUPPLY_UNKNOWN;
+  if (charger_state == PRO_CHARGER_ON_DOCK) {
+    return percentage >= 100.0 ? PRO_SUPPLY_FULL : PRO_SUPPLY_CHARGING;
+  }
+  return PRO_SUPPLY_DISCHARGING;
+}
+
 std::string pro_cl_flag_names(long flags) {
   static const char *const names[9] = {"slew_integration", "start_without_p", "stick",
                                        "dir_glitch",       "thermal_derate",  "bat_ilim",
@@ -792,6 +800,16 @@ void ProProtocolObject::fill_freshness(
   }
   data.pro_battery_age_ms[0] = register_age_ms(REG_PWR_BAT_VOLTAGE_A, now);
   data.pro_battery_age_ms[1] = register_age_ms(REG_PWR_BAT_VOLTAGE_B, now);
+  // reg 38: fresh within a few periods of its poll rate (5 s at the least)
+  data.pro_charger_age_ms = register_age_ms(REG_MOTOR_CHARGER_STATE, now);
+  double charger_hz = poll_.rates().slow_hz;
+  if (poll_.polls(REG_MOTOR_CHARGER_STATE)) {
+    charger_hz = std::min(charger_hz, poll_.rate_of(REG_MOTOR_CHARGER_STATE));
+  }
+  const double charger_stale_ms =
+      std::max(5000.0, charger_hz > 0.0 ? STALE_PERIODS_ * 1000.0 / charger_hz : 5000.0);
+  data.pro_charger_fresh = link_up(now) && data.pro_charger_age_ms >= 0 &&
+                           data.pro_charger_age_ms <= charger_stale_ms;
   // a few periods of the RPM target, or of the scaled rate if that is slower
   double rpm_hz = poll_.rates().rpm_hz;
   if (poll_.polls(REG_MOTOR_FB_RPM_LEFT)) {
@@ -1488,9 +1506,9 @@ void ProProtocolObject::resolve_firmware(ProFirmwareInfo::Family family,
  * is what ProPollScheduler reads, at the rate of each register's group. Reg 40
  * is re-read separately every BUILD_RECHECK_S_. Reg 64 is in no list: it
  * aliases right RPM on 1.0.9/20002, is stale data on 2.0.0 and 0x8000 on
- * 20003. Regs 28/30 (EncoderInterval) and 38 (charger state) are decoded into
- * nothing, so they are not polled; 28 is still read by the alias probe. Reg 26
- * (section B voltage) is in the slow group.
+ * 20003. Regs 28/30 (EncoderInterval) are decoded into nothing, so they are
+ * not polled; 28 is still read by the alias probe. Regs 26 (section B
+ * voltage) and 38 (dock charger state) are in the slow group.
  */
 void ProProtocolObject::apply_profile() {
   static const std::vector<uint8_t> legacy_poll = {
@@ -1499,7 +1517,7 @@ void ProProtocolObject::apply_profile() {
       REG_MOTOR_TEMP_LEFT,       REG_MOTOR_TEMP_RIGHT,
       REG_PWR_BAT_VOLTAGE_A,     REG_MOTOR_FLIPPER_ANGLE,
       REG_FLIPPER_FB_POSITION_POT1, REG_FLIPPER_FB_POSITION_POT2,
-      REG_PWR_BAT_VOLTAGE_B};
+      REG_PWR_BAT_VOLTAGE_B,     REG_MOTOR_CHARGER_STATE};
   fw_.override_used = false;
   fw_.motion_allowed = true;
   switch (fw_.family) {
@@ -1541,7 +1559,7 @@ void ProProtocolObject::apply_profile() {
                             REG_FLIPPER_FB_POSITION_POT1,
                             REG_FLIPPER_FB_POSITION_POT2,
                             to_computer_REG_MOTOR_SIDE_FAN_SPEED,
-                            REG_PWR_BAT_VOLTAGE_B};
+                            REG_PWR_BAT_VOLTAGE_B,     REG_MOTOR_CHARGER_STATE};
       if (caps & ProFirmwareInfo::CAP_SOC_A_VALID) {
         fw_.poll_registers.push_back(REG_ROBOT_REL_SOC_A);
       }
@@ -1806,6 +1824,7 @@ void ProProtocolObject::apply_register(uint8_t reg, int16_t b) {
     case REG_ROBOT_REL_SOC_B:
       break;
     case REG_MOTOR_CHARGER_STATE:
+      robotstatus_.pro_charger_state = static_cast<uint16_t>(b);
       break;
     case BuildNO:
       // the periodic re-read: a different build means a reset or a reflash

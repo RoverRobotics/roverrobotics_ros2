@@ -100,5 +100,10 @@ struct robotData {
   // their age in ms (-1 = never read)
   long pro_battery_counts[2] = {-1, -1};
   float pro_battery_age_ms[2] = {-1, -1};
+  // Rover Pro: reg 38, the dock's charger state (0xDADA = on the dock);
+  // -1 = never read. Fresh = read within a few slow-poll periods, link up
+  long pro_charger_state = -1;
+  float pro_charger_age_ms = -1;
+  bool pro_charger_fresh = false;
 };
 }  // namespace RoverRobotics
