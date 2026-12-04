@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <poll.h>
+#include <signal.h>
 #include <pty.h>
 #include <time.h>
 
@@ -17,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "comm_serial.hpp"
 #include "protocol_pro.hpp"
 #include "pro_monitors.hpp"
 #include "pro_diagnostics.hpp"
@@ -3753,6 +3755,8 @@ RoverRobotics::ProDiagInput diag_input(ProProtocolObject &pro, const char *devic
   in.device = device;
   in.port_open = pro.port_open();
   in.port_losses = pro.port_losses();
+  in.tx_dropped = pro.tx_dropped_frames();
+  in.tx_write_errors = pro.tx_write_errors();
   in.data = pro.status_request();
   in.connected = pro.is_connected();
   in.first_data_seen = in.data.link_age_ms >= 0;
@@ -4403,4 +4407,124 @@ TEST(ProFw20007, SetpointDitherAveragesBetweenWholeBytes) {
   drive(*pro, 0.06, 0.0, 0.0, 800ms);
   auto [l4, r4] = tail(20);
   for (int b : l4) EXPECT_EQ(b, 128);
+}
+
+// ---- dropped serial frames: counted in CommSerial, exposed by the protocol,
+// reported in rover_pro: link ----
+
+namespace {
+
+using RoverRobotics::SerialWriteResult;
+using RoverRobotics::serial_write_all;
+
+long elapsed_ms(std::chrono::steady_clock::time_point t0) {
+  return static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now() - t0)
+                               .count());
+}
+
+}  // namespace
+
+TEST(SerialWrite, FullPipeTimesOutAndAFailedWriteIsAnError) {
+  struct sigaction ign {}, old {};
+  ign.sa_handler = SIG_IGN;
+  ASSERT_EQ(sigaction(SIGPIPE, &ign, &old), 0);  // EPIPE instead of a signal
+  int p[2];
+  ASSERT_EQ(pipe2(p, O_NONBLOCK | O_CLOEXEC), 0);
+  const std::vector<uint8_t> frame(7, 0x55);
+  EXPECT_EQ(serial_write_all(p[1], frame.data(), frame.size(), 20), SerialWriteResult::OK);
+  // fill the pipe: nobody reads, so the frame waits the full 20 ms, then gives up
+  std::vector<uint8_t> junk(4096, 0);
+  while (write(p[1], junk.data(), junk.size()) > 0) {
+  }
+  auto t0 = std::chrono::steady_clock::now();
+  EXPECT_EQ(serial_write_all(p[1], frame.data(), frame.size(), 20), SerialWriteResult::TIMEOUT);
+  EXPECT_GE(elapsed_ms(t0), 15);
+  EXPECT_LT(elapsed_ms(t0), 500);
+  // room appears during the wait: the frame goes out
+  std::thread reader([&] {
+    std::this_thread::sleep_for(10ms);
+    std::vector<uint8_t> buf(16384);
+    while (read(p[0], buf.data(), buf.size()) > 0) {
+    }
+  });
+  t0 = std::chrono::steady_clock::now();
+  EXPECT_EQ(serial_write_all(p[1], frame.data(), frame.size(), 1000), SerialWriteResult::OK);
+  EXPECT_LT(elapsed_ms(t0), 500);
+  reader.join();
+  // the other end is gone (EPIPE), or the fd is not valid (EBADF)
+  close(p[0]);
+  EXPECT_EQ(serial_write_all(p[1], frame.data(), frame.size(), 20), SerialWriteResult::ERROR);
+  close(p[1]);
+  EXPECT_EQ(serial_write_all(-1, frame.data(), frame.size(), 20), SerialWriteResult::ERROR);
+  sigaction(SIGPIPE, &old, nullptr);
+}
+
+TEST(SerialWrite, CommSerialCountsTheFramesItCouldNotSend) {
+  int master = -1, slave = -1;
+  char name[256];
+  ASSERT_EQ(openpty(&master, &slave, name, nullptr, nullptr), 0);
+  {
+    RoverRobotics::CommSerial port(name, [](std::vector<uint8_t>) {}, {0, 0, 0x10, 0x02, 7});
+    const std::vector<uint8_t> frame = {253, 125, 125, 125, 0, 0, 0};
+    // nobody reads the master: once the pty queue is full every frame waits
+    // 20 ms and is dropped
+    for (int i = 0; i < 200000 && port.tx_dropped_frames() < 3; i++) port.write_to_device(frame);
+    EXPECT_GE(port.tx_dropped_frames(), 3u);
+    EXPECT_EQ(port.tx_write_errors(), 0u) << "a full buffer is not a failed write";
+    // drained: frames go out again and the count stays
+    std::vector<uint8_t> buf(65536);
+    while (true) {
+      struct pollfd pfd = {master, POLLIN, 0};
+      if (poll(&pfd, 1, 50) <= 0) break;
+      if (read(master, buf.data(), buf.size()) <= 0) break;
+    }
+    const unsigned long dropped = port.tx_dropped_frames();
+    for (int i = 0; i < 10; i++) port.write_to_device(frame);
+    EXPECT_EQ(port.tx_dropped_frames(), dropped);
+    EXPECT_EQ(port.tx_write_errors(), 0u);
+  }
+  close(master);
+  close(slave);
+}
+
+TEST(ProDiagnosticsPty, DroppedFramesReachTheLinkStatus) {
+  FakeBoard board;
+  auto pro = make_pro(board);
+  std::atomic<bool> done{false};
+  std::thread cmd([&] { while (!done) drive(*pro, 0.0, 0.0, 0.0, 50ms); });
+  ASSERT_TRUE(wait_resolved(*pro, 2000ms));
+  RoverRobotics::ProDiagnostics d;
+  auto es = diag_run(d, diag_input(*pro, board.device()));
+  EXPECT_EQ(pro->tx_dropped_frames(), 0u);
+  EXPECT_EQ(*es["rover_pro: link"].value("tx_dropped_frames"), "0");
+  EXPECT_FALSE(es["rover_pro: link"].has(RoverRobotics::PRO_DIAG_WARN, "dropped"));
+  // the board stops taking data and the host's queue fills: the poll
+  // thread's frames are dropped and counted
+  board.stall(true);
+  EXPECT_GT(fill_host_output(board.device()), 0u);
+  // top the queue up byte by byte: a large write can be refused while a
+  // 7-byte frame still fits
+  const int fd = open(board.device(), O_WRONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+  ASSERT_GE(fd, 0);
+  const auto end = std::chrono::steady_clock::now() + 3000ms;
+  while (pro->tx_dropped_frames() < 3 && std::chrono::steady_clock::now() < end) {
+    const uint8_t zero = 0;
+    while (write(fd, &zero, 1) == 1) {
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  close(fd);
+  EXPECT_GE(pro->tx_dropped_frames(), 3u);
+  EXPECT_EQ(pro->tx_write_errors(), 0u);
+  const auto in = diag_input(*pro, board.device());
+  es = diag_run(d, in);
+  const auto &link = es["rover_pro: link"];
+  EXPECT_TRUE(link.has(RoverRobotics::PRO_DIAG_WARN, "serial frames dropped")) << link.message;
+  EXPECT_TRUE(link.has(RoverRobotics::PRO_DIAG_WARN, "output buffer stayed full")) << link.message;
+  EXPECT_EQ(*link.value("tx_dropped_frames"), std::to_string(in.tx_dropped));
+  EXPECT_EQ(*link.value("tx_write_errors"), "0");
+  done = true;
+  cmd.join();
+  board.stall(false);
 }

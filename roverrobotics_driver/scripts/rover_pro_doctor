@@ -26,7 +26,8 @@ COLORS = {0: '\033[32m', 1: '\033[33m', 2: '\033[31m', 3: '\033[35m'}
 RESET = '\033[0m'
 # the values worth one line per status, in this order (missing ones are skipped)
 HIGHLIGHTS = {
-    'link': ['device', 'link_age_ms', 'rx_valid_per_s', 'rx_bad_per_s', 'port_losses', 'other_port_users'],
+    'link': ['device', 'link_age_ms', 'rx_valid_per_s', 'rx_bad_per_s', 'port_losses', 'tx_dropped_frames',
+             'other_port_users'],
     'board': ['board_phase', 'loop_hz', 'abnormal_resets', 'last_trap', 'clock_jumps'],
     'firmware': ['build_no', 'version', 'param_layout', 'param_status_bits'],
     'controller': ['control_mode', 'control_mode_active', 'loop_faults_live_bits', 'nav2_publishers'],

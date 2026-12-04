@@ -279,6 +279,9 @@ struct ProDiagInput {
   bool device_exists = true;
   int port_open = -1;  // -1 unknown, 0 closed, 1 open
   unsigned long port_losses = 0;
+  /* frames the serial port did not send while open (totals since start) */
+  unsigned long tx_dropped = 0;
+  unsigned long tx_write_errors = 0;
   bool port_users_checked = false;
   std::vector<ProPortUser> port_users;  // other processes with the port open
   bool connected = false;
@@ -381,6 +384,7 @@ class ProDiagnostics {
     uart_err_ = ProRateMeter(c.poll_window_s);
     frame_rej_ = ProRateMeter(c.poll_window_s);
     odom_ = ProRateMeter(c.poll_window_s);
+    tx_drop_ = ProRateMeter(c.poll_window_s);
     reg_rates_.clear();
   }
   const ProDiagConfig &config() const { return config_; }
@@ -441,6 +445,15 @@ class ProDiagnostics {
     if (in.fw.uart_errors >= 0) uart_err_.add(in.now_s, static_cast<double>(in.fw.uart_errors));
     if (in.fw.frame_rejects >= 0) frame_rej_.add(in.now_s, static_cast<double>(in.fw.frame_rejects));
     odom_.add(in.now_s, static_cast<double>(in.odom_published));
+    tx_drop_.add(in.now_s, static_cast<double>(in.tx_dropped));
+    /* the time of the last dropped frame (a count from before the first
+     * update counts as just now); a smaller total is a new port object */
+    if (in.tx_dropped < tx_dropped_seen_) tx_dropped_seen_ = 0;
+    if (in.tx_dropped > tx_dropped_seen_) tx_drop_last_s_ = in.now_s;
+    tx_dropped_seen_ = in.tx_dropped;
+    if (in.tx_write_errors < tx_errors_seen_) tx_errors_seen_ = 0;
+    if (in.tx_write_errors > tx_errors_seen_) tx_error_last_s_ = in.now_s;
+    tx_errors_seen_ = in.tx_write_errors;
     /* the poll rates only mean something while the link is up and the plan
      * is the resolved firmware's */
     const bool steady = live(in) && in.fw.state == ProFirmwareInfo::RESOLVED;
@@ -492,6 +505,12 @@ class ProDiagnostics {
     e.add("rx_valid_per_s", valid < 0 ? "" : pro_fmt("%.1f", valid));
     e.add("rx_bad_per_s", bad < 0 ? "" : pro_fmt("%.2f", bad));
     e.add("tx_per_s", tx < 0 ? "" : pro_fmt("%.1f", tx));
+    const double drop = tx_drop_.rate();
+    const bool dropped_recently = tx_drop_last_s_ >= 0 && in.now_s - tx_drop_last_s_ <= config_.poll_window_s;
+    e.add("tx_dropped_frames", std::to_string(in.tx_dropped));
+    e.add("tx_write_errors", std::to_string(in.tx_write_errors));
+    e.add("tx_dropped_per_s", drop < 0 ? "" : pro_fmt("%.2f", drop));
+    e.add("tx_last_drop_s_ago", tx_drop_last_s_ < 0 ? "" : pro_fmt("%.1f", in.now_s - tx_drop_last_s_));
     e.add("fw_uart_errors", pro_num(in.fw.uart_errors));
     e.add("fw_uart_errors_per_s", uart < 0 ? "" : pro_fmt("%.2f", uart));
     e.add("fw_frame_rejects", pro_num(in.fw.frame_rejects));
@@ -555,6 +574,17 @@ class ProDiagnostics {
     if (in.connected && rej >= 0 && rej > config_.bad_frames_warn_per_s) {
       e.raise(PRO_DIAG_WARN, "board rejects " + pro_fmt("%.1f", rej) + " frames/s (reg 96)",
               "check the cable; is another program writing to the port?");
+    }
+    /* frames the host could not send: the board missed commands or requests */
+    if (dropped_recently) {
+      e.raise(PRO_DIAG_WARN,
+              "serial frames dropped in the last " + pro_fmt("%.0f", config_.poll_window_s) + " s (" +
+                  std::to_string(in.tx_dropped) + " in total, " + std::to_string(in.tx_write_errors) +
+                  " failed writes): " +
+                  (tx_error_last_s_ >= 0 && in.now_s - tx_error_last_s_ <= config_.poll_window_s
+                       ? "writing to the port failed"
+                       : "the port's output buffer stayed full"),
+              "check the USB cable and the board power; is another program on the port? check the computer's load");
     }
     e.finish(in.connected ? "ok, " + (valid < 0 ? std::string("link up") : pro_fmt("%.0f", valid) + " replies/s")
                           : "ok");
@@ -1392,7 +1422,9 @@ class ProDiagnostics {
   ProRateMeter clears_rate_{300.0};
 
   ProDiagConfig config_;
-  ProRateMeter rx_bad_, rx_valid_, tx_, uart_err_, frame_rej_, odom_;
+  ProRateMeter rx_bad_, rx_valid_, tx_, uart_err_, frame_rej_, odom_, tx_drop_;
+  unsigned long tx_dropped_seen_ = 0, tx_errors_seen_ = 0;
+  double tx_drop_last_s_ = -1, tx_error_last_s_ = -1;
   std::map<int, ProRateMeter> reg_rates_;
   unsigned long poll_generation_ = 0;
   ProHoldTimer sat_timer_[2];

@@ -2909,6 +2909,8 @@ void RobotDriver::publish_pro_diagnostics() {
   in.device_exists = access(device_port_.c_str(), F_OK) == 0;
   in.port_open = pro->port_open();
   in.port_losses = pro->port_losses();
+  in.tx_dropped = pro->tx_dropped_frames();
+  in.tx_write_errors = pro->tx_write_errors();
   /* row 34: a /proc scan every few seconds, not on every publish */
   if (pro_diag_port_check_s_ > 0 && in.now_s - pro_diag_port_checked_s_ >= pro_diag_port_check_s_) {
     pro_diag_port_checked_s_ = in.now_s;

@@ -3,7 +3,20 @@
 
 namespace RoverRobotics {
 class CommSerial;
-}
+
+/* how a serial_write_all() call ended */
+enum class SerialWriteResult {
+  OK,       // every byte was written
+  TIMEOUT,  // the output buffer stayed full until the deadline; the rest was not written
+  ERROR,    // write() or poll() failed (or the port hung up); the rest was not written
+};
+/*
+ * Writes len bytes to a non-blocking fd. A full output buffer gets at most
+ * wait_ms in total (poll for POLLOUT); never blocks longer than that.
+ * A TIMEOUT or ERROR may leave part of the data written.
+ */
+SerialWriteResult serial_write_all(int fd, const uint8_t *data, size_t len, int wait_ms);
+}  // namespace RoverRobotics
 class RoverRobotics::CommSerial : public RoverRobotics::CommBase {
  public:
   /*
@@ -47,6 +60,11 @@ class RoverRobotics::CommSerial : public RoverRobotics::CommBase {
   bool port_open() const { return serial_port_ >= 0; }
   /* times the port was closed after a hang-up or read error (USB unplug) */
   unsigned long port_losses() const { return port_losses_; }
+  /* frames not (fully) sent while the port was open: the output buffer stayed
+   * full for WRITE_WAIT_MS_, or the write failed. Includes tx_write_errors(). */
+  unsigned long tx_dropped_frames() const { return tx_dropped_; }
+  /* of those, the frames whose write()/poll() failed (not a full buffer) */
+  unsigned long tx_write_errors() const { return tx_write_errors_; }
 
  private:
   /* open and configure the port; -1 on failure */
@@ -60,6 +78,8 @@ class RoverRobotics::CommSerial : public RoverRobotics::CommBase {
   std::atomic<bool> is_connected_;
   std::atomic<bool> running_{true};
   std::atomic<unsigned long> port_losses_{0};
+  std::atomic<unsigned long> tx_dropped_{0};
+  std::atomic<unsigned long> tx_write_errors_{0};
   std::thread serial_read_thread_;
   const int TIMEOUT_MS_ = 1000; //1 sec timeout
   const int POLL_MS_ = 100;
