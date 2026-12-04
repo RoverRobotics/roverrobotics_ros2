@@ -94,10 +94,23 @@ void CommSerial::close_port() {
   }
 }
 
+static SerialWriteResult serial_write_some(int fd, const uint8_t *data, size_t len,
+                                           int wait_ms, size_t &done);
+
 SerialWriteResult serial_write_all(int fd, const uint8_t *data, size_t len, int wait_ms) {
+  size_t done = 0;
+  const SerialWriteResult r = serial_write_some(fd, data, len, wait_ms, done);
+  // part of the frame is queued: discard the unsent output, so the next frame
+  // does not follow a fragment of this one
+  if (r != SerialWriteResult::OK && done > 0 && done < len) tcflush(fd, TCOFLUSH);
+  return r;
+}
+
+static SerialWriteResult serial_write_some(int fd, const uint8_t *data, size_t len,
+                                           int wait_ms, size_t &done) {
   const auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::milliseconds(wait_ms);
-  size_t done = 0;
+  done = 0;
   while (done < len) {
     ssize_t n = write(fd, data + done, len - done);
     if (n > 0) {
