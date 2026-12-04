@@ -126,11 +126,27 @@ RobotDriver::RobotDriver() : Node("roverrobotics", rclcpp::NodeOptions().use_int
       declare_number_("pose_yaw_covariance", POSE_YAW_COVAR_DEFAULT);
 
   max_velocity_step_ = declare_number_("max_velocity_step", MAX_VELOCITY_STEP_DEFAULT_);
+  /* the stop on silence, and the release of the resume gate, the stall hold
+   * and the e-stop hold, depend on these two: a NaN or too short timeout would
+   * let a continuous stream look like silence, a deadband of 0 or a large one
+   * would make no command, or every command, count as zero */
   cmd_vel_timeout_sec_ = declare_number_("cmd_vel_timeout_sec", CMD_VEL_TIMEOUT_DEFAULT_);
+  if (!cmd_timeout_valid(cmd_vel_timeout_sec_)) {
+    RCLCPP_ERROR(get_logger(), "cmd_vel_timeout_sec %f out of [%.1f, %.1f] s, using %.1f",
+                 cmd_vel_timeout_sec_, CMD_TIMEOUT_MIN_S, CMD_TIMEOUT_MAX_S,
+                 CMD_VEL_TIMEOUT_DEFAULT_);
+    cmd_vel_timeout_sec_ = CMD_VEL_TIMEOUT_DEFAULT_;
+  }
   boot_grace_sec_ = declare_number_("boot_grace_sec", BOOT_GRACE_DEFAULT_);
   estop_release_deadband_ =
       declare_number_("estop_release_deadband", ESTOP_RELEASE_DEADBAND_DEFAULT_);
-  last_cmd_time_ = steady_clock_.now();
+  if (!release_deadband_valid(estop_release_deadband_)) {
+    RCLCPP_ERROR(get_logger(), "estop_release_deadband %f out of [%.3f, %.1f], using %.1f",
+                 estop_release_deadband_, RELEASE_DEADBAND_MIN, RELEASE_DEADBAND_MAX,
+                 ESTOP_RELEASE_DEADBAND_DEFAULT_);
+    estop_release_deadband_ = ESTOP_RELEASE_DEADBAND_DEFAULT_;
+  }
+  holds_ = CommandHolds(estop_release_deadband_, steady_clock_.now().seconds());
   node_start_time_ = steady_clock_.now();
   double rest_wheel_rpm = declare_number_("rest_wheel_rpm", REST_WHEEL_RPM_DEFAULT_);
   if (!std::isfinite(rest_wheel_rpm) || rest_wheel_rpm <= 0.0 || rest_wheel_rpm > 30.0) {
@@ -986,8 +1002,10 @@ void RobotDriver::publish_diagnostics() {
         }
       }
       status.values.push_back(kv("stall_action", stall_stop_ ? "stop" : "warn"));
-      status.values.push_back(kv("stall_hold", stall_hold_ ? "true" : "false"));
-      if (stall_hold_) warn("stopped after a stall: waiting for the command to return to 0");
+      status.values.push_back(kv("stall_hold", holds_.stall_hold() ? "true" : "false"));
+      if (holds_.stall_hold()) {
+        warn("stopped after a stall: waiting for the command to return to 0");
+      }
       std::string nav2;
       for (const auto &n : nav2_publishers_) nav2 += (nav2.empty() ? "" : ",") + n;
       status.values.push_back(kv("nav2_publishers", nav2));
@@ -1277,10 +1295,19 @@ void RobotDriver::publish_joint_states(double dt) {
 
 void RobotDriver::velocity_event_callback(
     geometry_msgs::msg::Twist::ConstSharedPtr msg) {
-  if (!robot_data_ready()) return;
+  const bool finite = std::isfinite(msg->linear.x) && std::isfinite(msg->angular.z) &&
+                      (robot_type_ != "pro" || std::isfinite(msg->angular.y));
+  if (!robot_data_ready()) {
+    /* Rover Pro, link down: the command is dropped, but the operator is still
+     * commanding, so it is not the silence that releases the stall and e-stop
+     * holds */
+    if (link_down_ && robot_type_ == "pro" && finite) {
+      holds_.arrived(steady_clock_.now().seconds());
+    }
+    return;
+  }
 
-  if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->angular.z) ||
-      (robot_type_ == "pro" && !std::isfinite(msg->angular.y))) {
+  if (!finite) {
     /* a broken publisher: stop (ramped) rather than keep the last command; the
      * message does not count as a fresh command or as centring the control */
     target_linear_velocity_ = 0.0;
@@ -1301,50 +1328,43 @@ void RobotDriver::velocity_event_callback(
                          "cmd_vel angular.y %g clamped to +-%.0f", msg->angular.y,
                          PRO_FLIPPER_COMMAND_MAX);
   }
-  if (robot_type_ == "pro") {
-    /* after a link loss or a board restart the robot does not drive off on the
-     * command that is still arriving: it waits for a zero (centred) one */
-    const bool zero = std::abs(msg->linear.x) < estop_release_deadband_ &&
-                      std::abs(msg->angular.z) < estop_release_deadband_ &&
-                      std::abs(flipper) < FLIPPER_RELEASE_DEADBAND_;
-    const bool was_waiting = resume_gate_.awaiting_zero();
-    if (!resume_gate_.command(zero, steady_clock_.now().seconds())) {
+  /* after a link loss or a board restart the robot does not drive off on the
+   * command that is still arriving: it waits for a zero (centred) one (the
+   * resume gate is only ever closed on a Rover Pro). After a stall stop the
+   * command must return to 0, after an e-stop release the control must be
+   * centred. A command any of them rejects still counts as activity, so only
+   * real silence releases them early. */
+  const CommandHolds::Verdict v =
+      holds_.command(msg->linear.x, msg->angular.z, flipper, steady_clock_.now().seconds());
+  if (v.resume_released) {
+    RCLCPP_INFO(get_logger(), "zero command after the link recovery: resume gate cleared");
+  }
+  if (v.stall_released) {
+    RCLCPP_INFO(get_logger(), "command back at 0 after the stall stop: stall hold cleared");
+  }
+  if (v.estop_released) {
+    RCLCPP_INFO(get_logger(), "control centred: e-stop hold cleared");
+  }
+  switch (v.held_by) {
+    case CommandHolds::RESUME:
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 2000,
                            "waiting for a zero command after link recovery "
                            "(link loss or board restart): commands ignored");
       return;
-    }
-    if (was_waiting) {
-      RCLCPP_INFO(get_logger(), "zero command after the link recovery: driving re-enabled");
-    }
-  }
-  if (stall_hold_) {
-    /* after a stall stop the command itself must return to 0: a stall command is
-     * small, often inside the e-stop release deadband */
-    if (std::abs(msg->linear.x) >= STALL_RELEASE_ZERO_ ||
-        std::abs(msg->angular.z) >= STALL_RELEASE_ZERO_) {
-      last_cmd_time_ = steady_clock_.now();
+    case CommandHolds::STALL:
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 1000,
                            "stalled track: waiting for the command to return to 0");
       return;
-    }
-    stall_hold_ = false;
-    RCLCPP_INFO(get_logger(), "command back at 0 after the stall stop: driving re-enabled");
-  }
-  if (awaiting_release_) {
-    if (std::abs(msg->linear.x) >= estop_release_deadband_ ||
-        std::abs(msg->angular.z) >= estop_release_deadband_ ||
-        std::abs(flipper) >= FLIPPER_RELEASE_DEADBAND_) {
-      /* refresh the link so the timeout below measures silence, not this gate */
-      last_cmd_time_ = steady_clock_.now();
+    case CommandHolds::ESTOP:
       RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 1000,
                            "waiting for the control to be centred before driving");
       return;
-    }
-    awaiting_release_ = false;
-    RCLCPP_INFO(get_logger(), "control centred: driving re-enabled");
+    case CommandHolds::NONE:
+      break;
   }
-  last_cmd_time_ = steady_clock_.now();
+  if (v.resume_released || v.stall_released || v.estop_released) {
+    RCLCPP_INFO(get_logger(), "driving re-enabled");
+  }
   halted_ = false;
   target_linear_velocity_  = clamp_top_speed(msg->linear.x,  linear_top_speed_);
   last_incoming_angular_z_ = clamp_top_speed(msg->angular.z, angular_top_speed_);
@@ -1370,18 +1390,21 @@ void RobotDriver::publish_ramped_velocity()
     {
       const double now = steady_clock_.now().seconds();
       const bool link_dropped = pro_link_drop_seen_.exchange(false);
-      const bool was_waiting = resume_gate_.awaiting_zero();
-      resume_gate_.update(motion_allowed && !link_dropped && !pro_link_down_ &&
+      ProResumeGate &resume_gate = holds_.resume_gate();
+      const bool was_waiting = resume_gate.awaiting_zero();
+      resume_gate.update(motion_allowed && !link_dropped && !pro_link_down_ &&
                               robot_->is_connected(), now);
-      if (!was_waiting && resume_gate_.awaiting_zero()) {
+      if (!was_waiting && resume_gate.awaiting_zero()) {
         target_linear_velocity_ = 0.0;
         last_incoming_angular_z_ = 0.0;
         target_flipper_ = 0.0;
         RCLCPP_WARN(get_logger(), "motion gate closed (link loss or board restart): once it "
                                   "reopens, commands are ignored until a zero command");
       }
-      if (resume_gate_.tick(now, cmd_vel_timeout_sec_)) {
-        RCLCPP_INFO(get_logger(), "no command since the link recovery: driving re-enabled");
+      if (resume_gate.tick(now, cmd_vel_timeout_sec_)) {
+        RCLCPP_INFO(get_logger(), "no command since the link recovery: resume gate cleared%s",
+                    holds_.stall_hold() || holds_.estop_hold()
+                        ? " (the stall or e-stop hold still applies)" : "");
       }
     }
     if (!motion_allowed) {
@@ -1476,7 +1499,7 @@ void RobotDriver::estop_reset_event_callback(
     estop_state_ = false;
     robot_->send_estop(estop_state_);
     publish_estop_status();
-    awaiting_release_ = true;
+    holds_.hold_after_estop();
     RCLCPP_WARN(get_logger(),
                 "estop released: ignoring commands until the control is centred or released");
   }
@@ -1490,8 +1513,10 @@ void RobotDriver::robot_info_request_callback(
 }
 
 void RobotDriver::watchdog_tick() {
-  const double dt = (steady_clock_.now() - last_cmd_time_).seconds();
-  if (dt > cmd_vel_timeout_sec_) {
+  const double now = steady_clock_.now().seconds();
+  const double dt = now - holds_.last_activity();
+  const CommandHolds::Silence silence = holds_.watchdog(now, cmd_vel_timeout_sec_);
+  if (silence.timed_out) {
     /* zero the targets and let publish_ramped_velocity(), the single writer,
      * ramp down; calling set_robot_velocity() here would race the ramp timer */
     target_linear_velocity_  = 0.0;
@@ -1502,11 +1527,19 @@ void RobotDriver::watchdog_tick() {
       halted_ = true;
     }
     /* an event-driven teleop publishes nothing when the operator lets go, so silence
-     * counts as release too; without this the gate above could never clear */
-    if (awaiting_release_ || stall_hold_) {
-      awaiting_release_ = false;
-      stall_hold_ = false;
-      RCLCPP_INFO(get_logger(), "control released: driving re-enabled");
+     * counts as release too; without this the holds could never clear. Commands a
+     * hold rejects are not silence (CommandHolds). */
+    if (silence.stall_released || silence.estop_released) {
+      const char *what = silence.stall_released && silence.estop_released
+                             ? "stall and e-stop holds"
+                             : silence.stall_released ? "stall hold" : "e-stop hold";
+      if (holds_.awaiting_zero()) {
+        RCLCPP_INFO(get_logger(), "no command for %.2f s: %s cleared; still waiting for a "
+                                  "zero command after the link recovery", dt, what);
+      } else {
+        RCLCPP_INFO(get_logger(), "no command for %.2f s: %s cleared, commands are no longer held",
+                    dt, what);
+      }
     }
   }
 }
@@ -2388,7 +2421,7 @@ void RobotDriver::monitor_tick() {
     target_linear_velocity_ = 0.0;
     last_incoming_angular_z_ = 0.0;
     target_flipper_ = 0.0;
-    stall_hold_ = true;
+    holds_.hold_after_stall();
   }
 }
 
@@ -3038,13 +3071,12 @@ void RobotDriver::publish_pro_diagnostics() {
   in.fw = pro->firmware_info();
   in.board = pro->board_info();
   in.estop = estop_state_;
-  in.awaiting_release = awaiting_release_;
-  in.awaiting_zero_after_recovery = resume_gate_.awaiting_zero();
-  in.stall_hold = stall_hold_;
+  in.awaiting_release = holds_.estop_hold();
+  in.awaiting_zero_after_recovery = holds_.awaiting_zero();
+  in.stall_hold = holds_.stall_hold();
   in.stall_stop = stall_stop_;
   in.halted = halted_;
-  in.cmd_age_s = last_cmd_time_.nanoseconds() == 0
-                     ? -1.0 : (steady_clock_.now() - last_cmd_time_).seconds();
+  in.cmd_age_s = steady_clock_.now().seconds() - holds_.last_activity();
   in.cmd_timeout_s = cmd_vel_timeout_sec_;
   in.open_loop_ff = open_loop_ff_;
   in.nav2_publishers = nav2_publishers_;

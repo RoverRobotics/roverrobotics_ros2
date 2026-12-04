@@ -23,6 +23,7 @@
 #include "pro_monitors.hpp"
 #include "pro_diagnostics.hpp"
 #include "pro_resume_gate.hpp"
+#include "command_holds.hpp"
 
 using RoverRobotics::PRO_FW_PARAM_COUNT;
 using RoverRobotics::PRO_FW_PARAM_COUNT_0117;
@@ -4941,6 +4942,203 @@ TEST(ProResumeGate, SilenceAfterTheReopenAlsoClears) {
   EXPECT_FALSE(g.tick(5.2, 0.3));
   EXPECT_TRUE(g.tick(5.4, 0.3)) << "nothing arrived for the timeout after the reopen";
   EXPECT_TRUE(g.command(false, 5.5)) << "a new command stream drives";
+}
+
+// ---- the command holds: resume gate, stall hold, e-stop hold (CommandHolds) ----
+
+namespace {
+using RoverRobotics::CommandHolds;
+// the driver's callback and watchdog on one simulated clock: the control tick
+// (gate update + tick) and the watchdog run every 50 ms, a command arrives on
+// every tick; returns the speed the robot would be given (0 when held)
+struct HoldsSim {
+  CommandHolds holds{0.1, 0.0};
+  double target = 0.0;
+  double t = 0.0;
+  bool link_up = true;
+  void step(double lin) {
+    t += 0.05;
+    holds.resume_gate().update(link_up, t);
+    holds.resume_gate().tick(t, 0.3);
+    if (!link_up) {
+      holds.arrived(t);  // dropped by robot_data_ready(), still activity
+      target = 0.0;
+    } else if (holds.command(lin, 0.0, 0.0, t).held_by == CommandHolds::NONE) {
+      target = lin;
+    }
+    if (holds.watchdog(t, 0.3).timed_out) target = 0.0;
+  }
+  void run(double lin, double seconds) {
+    for (int k = 0; k < static_cast<int>(seconds / 0.05 + 0.5); k++) step(lin);
+  }
+};
+}  // namespace
+
+TEST(CommandHolds, RejectedStreamAfterARestartKeepsTheStallHold) {
+  // stall stop while pushing at 0.08 m/s, then a board restart (the gate
+  // closes and reopens) with the operator pushing at 0.5 m/s; once they ease
+  // to 0.08 (inside the resume deadband) the stall hold must still stop it
+  HoldsSim s;
+  s.run(0.08, 0.5);
+  ASSERT_EQ(s.target, 0.08);
+  s.holds.hold_after_stall();
+  s.target = 0.0;
+  s.run(0.08, 1.0);
+  EXPECT_TRUE(s.holds.stall_hold()) << "a 0.08 stream keeps the stall hold";
+  EXPECT_EQ(s.target, 0.0);
+  s.holds.resume_gate().update(false, s.t);  // board restart: gate closed for a tick
+  s.run(0.5, 1.0);
+  EXPECT_TRUE(s.holds.awaiting_zero());
+  EXPECT_TRUE(s.holds.stall_hold()) << "a rejected stream is not silence";
+  EXPECT_EQ(s.target, 0.0);
+  s.run(0.08, 1.0);
+  EXPECT_FALSE(s.holds.awaiting_zero()) << "0.08 is a zero for the resume gate";
+  EXPECT_TRUE(s.holds.stall_hold()) << "but not for the stall hold";
+  EXPECT_EQ(s.target, 0.0) << "drove back into the obstacle";
+  s.run(0.0, 0.1);
+  EXPECT_FALSE(s.holds.stall_hold());
+  s.run(0.3, 0.1);
+  EXPECT_EQ(s.target, 0.3) << "a real 0 releases it";
+}
+
+TEST(CommandHolds, CommandsDuringALinkLossKeepTheStallHold) {
+  HoldsSim s;
+  s.run(0.3, 0.5);
+  s.holds.hold_after_stall();
+  s.link_up = false;  // the board drops off the link, the operator keeps pushing
+  s.run(0.5, 2.0);
+  EXPECT_TRUE(s.holds.stall_hold());
+  s.link_up = true;
+  s.run(0.5, 1.0);
+  s.run(0.08, 1.0);
+  EXPECT_TRUE(s.holds.stall_hold());
+  EXPECT_EQ(s.target, 0.0);
+}
+
+TEST(CommandHolds, SilenceStillReleasesEveryHold) {
+  HoldsSim s;
+  s.run(0.3, 0.5);
+  s.holds.hold_after_stall();
+  s.holds.hold_after_estop();
+  s.holds.resume_gate().update(false, s.t);
+  s.run(0.5, 0.5);
+  // the operator lets go: an event-driven teleop publishes nothing
+  const double t0 = s.t;
+  CommandHolds::Silence quiet;
+  for (double t = t0 + 0.05; t < t0 + 1.0 && !quiet.timed_out; t += 0.05) {
+    s.holds.resume_gate().update(true, t);
+    s.holds.resume_gate().tick(t, 0.3);
+    quiet = s.holds.watchdog(t, 0.3);
+  }
+  EXPECT_TRUE(quiet.timed_out);
+  EXPECT_TRUE(quiet.stall_released);
+  EXPECT_TRUE(quiet.estop_released);
+  EXPECT_FALSE(s.holds.stall_hold());
+  EXPECT_FALSE(s.holds.estop_hold());
+  EXPECT_FALSE(s.holds.awaiting_zero());
+  EXPECT_EQ(s.holds.command(0.4, 0.0, 0.0, t0 + 1.0).held_by, CommandHolds::NONE);
+}
+
+TEST(CommandHolds, EachHoldKeepsItsOwnReleaseRule) {
+  CommandHolds h(0.1, 0.0);
+  h.resume_gate().update(true, 0.0);
+  h.hold_after_stall();
+  h.hold_after_estop();
+  EXPECT_EQ(h.command(0.05, 0.0, 0.0, 0.1).held_by, CommandHolds::STALL)
+      << "inside the e-stop deadband, not below the stall zero";
+  EXPECT_EQ(h.command(0.0, 0.0, 0.0, 0.2).held_by, CommandHolds::NONE);
+  h.hold_after_estop();
+  EXPECT_EQ(h.command(0.0, 0.0, 30.0, 0.3).held_by, CommandHolds::ESTOP) << "flipper held";
+  const CommandHolds::Verdict v = h.command(0.005, 0.0, 0.5, 0.4);
+  EXPECT_EQ(v.held_by, CommandHolds::NONE);
+  EXPECT_TRUE(v.estop_released);
+  EXPECT_FALSE(v.stall_released);
+  EXPECT_FALSE(h.watchdog(0.6, 0.3).timed_out);
+  EXPECT_TRUE(h.watchdog(0.71, 0.3).timed_out);
+}
+
+// ---- start-up limits of cmd_vel_timeout_sec and estop_release_deadband ----
+
+namespace {
+// what the driver does at start-up: a value out of range gives the default
+double startup_timeout(double s) { return RoverRobotics::cmd_timeout_valid(s) ? s : 0.3; }
+double startup_deadband(double d) {
+  return RoverRobotics::release_deadband_valid(d) ? d : 0.1;
+}
+// a 10 Hz non-zero stream after a reopen, the gate ticking every 50 ms:
+// true if the hold ever clears
+bool stream_clears_the_gate(double timeout_s) {
+  RoverRobotics::ProResumeGate g;
+  g.update(true, 0.0);
+  g.update(false, 1.0);
+  g.update(true, 2.0);
+  double t = 2.0;
+  for (int k = 0; k < 400; k++) {  // 20 s
+    if (k % 2 == 0 && g.command(false, t)) return true;
+    if (g.tick(t + 0.001, timeout_s)) return true;
+    t += 0.05;
+  }
+  return false;
+}
+}  // namespace
+
+TEST(HoldLimits, TimeoutLimits) {
+  using namespace RoverRobotics;
+  EXPECT_FALSE(cmd_timeout_valid(std::nan("")));
+  EXPECT_FALSE(cmd_timeout_valid(std::numeric_limits<double>::infinity()));
+  EXPECT_FALSE(cmd_timeout_valid(0.0));
+  EXPECT_FALSE(cmd_timeout_valid(-0.3));
+  EXPECT_FALSE(cmd_timeout_valid(0.05)) << "below the period of a 10 Hz publisher";
+  EXPECT_FALSE(cmd_timeout_valid(0.1)) << "one period of a 10 Hz publisher";
+  EXPECT_FALSE(cmd_timeout_valid(1e9));
+  EXPECT_TRUE(cmd_timeout_valid(0.2));
+  EXPECT_TRUE(cmd_timeout_valid(0.3));
+  EXPECT_TRUE(cmd_timeout_valid(5.0));
+}
+
+TEST(HoldLimits, NanTimeoutFallsBackToTheDefaultAndKeepsTheHold) {
+  EXPECT_FALSE(stream_clears_the_gate(startup_timeout(std::nan(""))));
+  RoverRobotics::ProResumeGate g;
+  g.update(true, 0.0);
+  g.update(false, 1.0);
+  g.update(true, 2.0);
+  EXPECT_FALSE(g.command(false, 2.0));
+  EXPECT_FALSE(g.tick(2.001, startup_timeout(std::nan(""))));
+  EXPECT_FALSE(g.command(false, 2.002)) << "the stale command does not drive";
+}
+
+TEST(HoldLimits, TimeoutBelowThePublishPeriodFallsBackToTheDefault) {
+  EXPECT_FALSE(stream_clears_the_gate(startup_timeout(0.05)));
+  EXPECT_FALSE(stream_clears_the_gate(startup_timeout(0.0)));
+  EXPECT_FALSE(stream_clears_the_gate(startup_timeout(0.1)));
+  EXPECT_TRUE(stream_clears_the_gate(0.05)) << "what the check prevents";
+}
+
+TEST(HoldLimits, HugeTimeoutFallsBackToTheDefault) {
+  EXPECT_EQ(startup_timeout(1e9), 0.3);
+  EXPECT_FALSE(stream_clears_the_gate(startup_timeout(1e9)));
+}
+
+TEST(HoldLimits, DefaultTimeoutWith10HzStreamNeverClears) {
+  EXPECT_FALSE(stream_clears_the_gate(0.3));
+}
+
+TEST(HoldLimits, ReleaseDeadbandLimits) {
+  using namespace RoverRobotics;
+  for (double d : {std::nan(""), 0.0, -0.1, 0.5, 10.0,
+                   std::numeric_limits<double>::infinity()}) {
+    EXPECT_FALSE(release_deadband_valid(d)) << d;
+    const double safe = startup_deadband(d);
+    CommandHolds h(safe, 0.0);
+    h.hold_after_estop();
+    EXPECT_EQ(h.command(0.5, 0.0, 0.0, 0.1).held_by, CommandHolds::ESTOP)
+        << d << ": a deliberate command counts as zero";
+    EXPECT_EQ(h.command(0.0, 0.0, 0.0, 0.2).held_by, CommandHolds::NONE)
+        << d << ": a centred control does not count as zero";
+  }
+  EXPECT_TRUE(release_deadband_valid(0.001));
+  EXPECT_TRUE(release_deadband_valid(0.1));
+  EXPECT_TRUE(release_deadband_valid(0.3));
 }
 
 namespace {
