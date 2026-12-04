@@ -5055,7 +5055,9 @@ namespace {
 using RoverRobotics::CommandHolds;
 // the driver's callback and watchdog on one simulated clock: the control tick
 // (gate update + tick) and the watchdog run every 50 ms, a command arrives on
-// every tick; returns the speed the robot would be given (0 when held)
+// every tick; returns the speed the robot would be given (0 when held).
+// link_up false before the first tick is the board still booting (no reply
+// yet), later a link loss; a NaN command is a broken publisher
 struct HoldsSim {
   CommandHolds holds{0.1, 0.0};
   double target = 0.0;
@@ -5066,7 +5068,10 @@ struct HoldsSim {
     holds.resume_gate().update(link_up, t);
     holds.resume_gate().tick(t, 0.3);
     if (!link_up) {
-      holds.arrived(t);  // dropped by robot_data_ready(), still activity
+      holds.rejected(t);  // dropped by robot_data_ready(), still activity
+      target = 0.0;
+    } else if (!std::isfinite(lin)) {
+      holds.rejected(t);  // a stop, still activity, never a zero
       target = 0.0;
     } else if (holds.command(lin, 0.0, 0.0, t).held_by == CommandHolds::NONE) {
       target = lin;
@@ -5160,6 +5165,95 @@ TEST(CommandHolds, EachHoldKeepsItsOwnReleaseRule) {
   EXPECT_FALSE(v.stall_released);
   EXPECT_FALSE(h.watchdog(0.6, 0.3).timed_out);
   EXPECT_TRUE(h.watchdog(0.71, 0.3).timed_out);
+}
+
+TEST(CommandHolds, NanStreamKeepsTheStallHold) {
+  // stall stop while pushing at 0.2 m/s, then the controller emits NaN for
+  // longer than the timeout (it lost its TF) and recovers still pushing
+  HoldsSim s;
+  s.run(0.2, 0.5);
+  ASSERT_EQ(s.target, 0.2);
+  s.holds.hold_after_stall();
+  s.target = 0.0;
+  s.run(std::nan(""), 0.5);
+  EXPECT_TRUE(s.holds.stall_hold()) << "a NaN stream is not silence";
+  s.run(0.2, 0.5);
+  EXPECT_TRUE(s.holds.stall_hold());
+  EXPECT_EQ(s.target, 0.0) << "drove back into the obstacle";
+  s.run(0.0, 0.1);
+  EXPECT_FALSE(s.holds.stall_hold());
+}
+
+TEST(CommandHolds, NanStreamKeepsTheResumeGate) {
+  HoldsSim s;
+  s.run(0.4, 0.5);
+  s.link_up = false;
+  s.run(0.4, 0.5);
+  s.link_up = true;
+  s.run(std::nan(""), 0.5);
+  EXPECT_TRUE(s.holds.awaiting_zero()) << "a NaN stream is not silence";
+  s.run(0.4, 0.3);
+  EXPECT_TRUE(s.holds.awaiting_zero());
+  EXPECT_EQ(s.target, 0.0) << "drove off without a zero command";
+}
+
+TEST(CommandHolds, NanStreamKeepsTheEstopHold) {
+  HoldsSim s;
+  s.run(0.0, 0.2);
+  s.holds.hold_after_estop();
+  s.run(std::nan(""), 0.5);
+  s.run(0.4, 0.3);
+  EXPECT_TRUE(s.holds.estop_hold());
+  EXPECT_EQ(s.target, 0.0);
+}
+
+TEST(CommandHolds, NanStopsTheRobotAndIsNeverAZero) {
+  HoldsSim s;
+  s.run(0.4, 0.5);
+  s.step(std::nan(""));
+  EXPECT_EQ(s.target, 0.0) << "NaN = stop";
+  // NaN does not centre the control, silence still releases every hold
+  s.holds.hold_after_stall();
+  s.holds.hold_after_estop();
+  s.run(std::nan(""), 1.0);
+  EXPECT_TRUE(s.holds.stall_hold());
+  EXPECT_TRUE(s.holds.estop_hold());
+  const double t0 = s.t;
+  bool quiet = false;
+  for (double t = t0 + 0.05; t < t0 + 1.0 && !quiet; t += 0.05) {
+    quiet = s.holds.watchdog(t, 0.3).timed_out;
+  }
+  EXPECT_TRUE(quiet);
+  EXPECT_FALSE(s.holds.stall_hold());
+  EXPECT_FALSE(s.holds.estop_hold());
+}
+
+TEST(CommandHolds, EstopReleasedBeforeTheFirstReplyKeepsTheHold) {
+  // the board is still powering up; the operator engages and releases the
+  // soft e-stop while holding the stick
+  HoldsSim s;
+  s.link_up = false;
+  s.holds.hold_after_estop();
+  s.run(0.5, 1.0);
+  s.link_up = true;  // first reply
+  s.run(0.5, 0.3);
+  EXPECT_TRUE(s.holds.estop_hold()) << "a held stick is not silence";
+  EXPECT_EQ(s.target, 0.0);
+  s.run(0.0, 0.1);
+  EXPECT_FALSE(s.holds.estop_hold());
+  s.run(0.5, 0.1);
+  EXPECT_EQ(s.target, 0.5);
+}
+
+TEST(CommandHolds, FirstStartIsNotHeld) {
+  // commands before the first reply count as activity but hold nothing
+  HoldsSim s;
+  s.link_up = false;
+  s.run(0.5, 1.0);
+  s.link_up = true;
+  s.run(0.5, 0.1);
+  EXPECT_FALSE(s.holds.awaiting_zero());
+  EXPECT_EQ(s.target, 0.5);
 }
 
 // ---- start-up limits of cmd_vel_timeout_sec and estop_release_deadband ----
