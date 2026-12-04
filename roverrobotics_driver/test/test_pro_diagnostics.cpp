@@ -681,11 +681,12 @@ TEST(ProDiagnostics, BatteryDockState) {
   auto es = once(in);
   EXPECT_EQ(val(es["battery"], "on_dock_charging"), "");
   EXPECT_EQ(val(es["battery"], "charger_state_raw"), "");
-  // off the dock
+  // reg 38 reads 0: the board has not read the charger yet, unknown as in
+  // BatteryState (power_supply_status UNKNOWN), not "off the dock"
   in.data.pro_charger_state = 0;
   in.data.pro_charger_fresh = true;
   es = once(in);
-  EXPECT_EQ(val(es["battery"], "on_dock_charging"), "false");
+  EXPECT_EQ(val(es["battery"], "on_dock_charging"), "");
   EXPECT_EQ(val(es["battery"], "charger_state_raw"), "0x0000");
   EXPECT_EQ(es["battery"].message.find("on the dock"), std::string::npos) << es["battery"].message;
   // on the dock: an OK note, not a warning
