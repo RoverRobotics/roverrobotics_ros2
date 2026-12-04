@@ -22,6 +22,7 @@
 #include "protocol_pro.hpp"
 #include "pro_monitors.hpp"
 #include "pro_diagnostics.hpp"
+#include "pro_resume_gate.hpp"
 
 using RoverRobotics::PRO_FW_PARAM_COUNT;
 using RoverRobotics::PRO_FW_PARAM_COUNT_0117;
@@ -4796,3 +4797,162 @@ TEST(SerialWrite, PartialFrameIsFlushedNotLeftOnTheLine) {
   close(slave);
 }
 
+// ---- no drive-off after a link loss or a board restart (ProResumeGate) ----
+
+TEST(ProResumeGate, StartUpIsNotHeld) {
+  RoverRobotics::ProResumeGate g;
+  EXPECT_TRUE(g.command(false, 0.0)) << "before the gate ever opened";
+  g.update(false, 0.0);
+  EXPECT_FALSE(g.awaiting_zero()) << "closed at start-up is not a loss";
+  g.update(true, 1.0);
+  EXPECT_TRUE(g.command(false, 1.0)) << "the first command may be non-zero";
+}
+
+TEST(ProResumeGate, LossHoldsUntilAZeroAfterTheReopen) {
+  RoverRobotics::ProResumeGate g;
+  g.update(true, 0.0);
+  EXPECT_TRUE(g.command(false, 0.1));
+  g.update(false, 1.0);  // link loss or board restart
+  EXPECT_TRUE(g.awaiting_zero());
+  EXPECT_FALSE(g.command(true, 1.1)) << "a zero while still closed does not count";
+  g.update(true, 2.0);
+  EXPECT_FALSE(g.command(false, 2.05));
+  EXPECT_FALSE(g.tick(2.1, 0.3)) << "commands still arriving: not silence";
+  EXPECT_FALSE(g.command(false, 2.4));
+  EXPECT_TRUE(g.awaiting_zero());
+  EXPECT_TRUE(g.command(true, 2.5));
+  EXPECT_FALSE(g.awaiting_zero());
+  EXPECT_TRUE(g.command(false, 2.6));
+}
+
+TEST(ProResumeGate, SilenceAfterTheReopenAlsoClears) {
+  RoverRobotics::ProResumeGate g;
+  g.update(true, 0.0);
+  g.command(false, 0.0);
+  g.update(false, 1.0);
+  EXPECT_FALSE(g.tick(5.0, 0.3)) << "silence during the outage does not count";
+  g.update(true, 5.0);
+  EXPECT_FALSE(g.tick(5.2, 0.3));
+  EXPECT_TRUE(g.tick(5.4, 0.3)) << "nothing arrived for the timeout after the reopen";
+  EXPECT_TRUE(g.command(false, 5.5)) << "a new command stream drives";
+}
+
+namespace {
+// the driver's resume rule against the real protocol, the way the node runs
+// it: the gate follows the link (including drops shorter than a tick) and the
+// board gate; the operator's command reaches librover only when it may drive
+class ResumeSim {
+ public:
+  ResumeSim(ProProtocolObject &pro, bool use_gate) : pro_(pro), use_gate_(use_gate) {
+    pro_.set_link_callback([this](bool up, long) {
+      if (!up) dropped_ = true;
+    });
+  }
+  ~ResumeSim() { pro_.set_link_callback(nullptr); }
+  void run(double lin, std::chrono::milliseconds how_long) {
+    const auto end = std::chrono::steady_clock::now() + how_long;
+    while (std::chrono::steady_clock::now() < end) tick(lin);
+  }
+  bool open() { return pro_.is_connected() && pro_.firmware_motion_allowed(); }
+  RoverRobotics::ProResumeGate gate;
+
+ private:
+  static double now() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
+  void tick(double lin) {
+    const bool is_open = open() && !dropped_.exchange(false);
+    gate.update(is_open, now());
+    gate.tick(now(), 0.3);
+    const bool may = !use_gate_ || gate.command(std::fabs(lin) < 0.1, now());
+    double cmd[3] = {is_open && may ? lin : 0.0, 0.0, 0.0};
+    pro_.set_robot_velocity(cmd);
+    std::this_thread::sleep_for(50ms);
+  }
+  ProProtocolObject &pro_;
+  bool use_gate_;
+  std::atomic<bool> dropped_{false};
+};
+
+int newest_left(FakeBoard &board) {
+  const auto f = board.frames();
+  return f.empty() ? -1 : f.back().l;
+}
+
+// drives at 0.5 m/s (byte 150), drops the link for 600 ms with the operator
+// still at 0.5 and returns once the gate is open again
+bool drive_then_drop_link(FakeBoard &board, ProProtocolObject &pro, ResumeSim &sim) {
+  sim.run(0.5, 1500ms);
+  if (newest_left(board) != 150) return false;
+  board.set_mode(FakeBoard::SILENT);
+  sim.run(0.5, 600ms);
+  board.resume();
+  for (int k = 0; k < 40 && !sim.open(); k++) sim.run(0.5, 200ms);
+  (void)pro;
+  return sim.open();
+}
+}  // namespace
+
+TEST(ProResumePty, WithoutTheHoldTheRobotDrivesOffAfterALinkLoss) {
+  // the hazard the hold removes: the command still arriving drives again
+  FakeBoard board;
+  auto pro = make_pro(board);
+  ResumeSim sim(*pro, false);
+  ASSERT_TRUE(drive_then_drop_link(board, *pro, sim));
+  board.clear();
+  sim.run(0.5, 600ms);
+  EXPECT_EQ(newest_left(board), 150);
+}
+
+TEST(ProResumePty, LinkLossHoldsNeutralUntilAZeroCommand) {
+  FakeBoard board;
+  auto pro = make_pro(board);
+  ResumeSim sim(*pro, true);
+  ASSERT_TRUE(drive_then_drop_link(board, *pro, sim));
+  EXPECT_TRUE(sim.gate.awaiting_zero());
+  board.clear();
+  sim.run(0.5, 1000ms);  // the operator still holds the stick
+  const auto held = board.frames();
+  ASSERT_FALSE(held.empty());
+  for (const auto &h : held) ASSERT_EQ(h.l, 125) << "drove off on the old command";
+  EXPECT_TRUE(sim.gate.awaiting_zero());
+  sim.run(0.0, 200ms);  // centred
+  EXPECT_FALSE(sim.gate.awaiting_zero());
+  sim.run(0.5, 600ms);
+  EXPECT_EQ(newest_left(board), 150) << "follows again after the zero";
+}
+
+TEST(ProResumePty, BoardRestartHoldsNeutralUntilAZeroCommand) {
+  FakeBoard board;
+  board.set_firmware(firmware_2000x(20005));
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(default_targets());
+  ResumeSim sim(*pro, true);
+  ASSERT_TRUE(wait_board_ready(*pro, 6000ms));
+  sim.run(0.5, 1500ms);
+  ASSERT_EQ(newest_left(board), 150);
+  const auto n = pro->board_info().ready_count;
+  board.reset_board(1500);  // replies continue: no link loss, the board gate closes
+  for (int k = 0; k < 60 && pro->board_info().ready_count == n; k++) sim.run(0.5, 100ms);
+  ASSERT_GT(pro->board_info().ready_count, n) << "board never ready again";
+  EXPECT_TRUE(sim.gate.awaiting_zero());
+  board.clear();
+  sim.run(0.5, 1000ms);
+  const auto held = board.frames();
+  ASSERT_FALSE(held.empty());
+  for (const auto &h : held) ASSERT_EQ(h.l, 125) << "drove off on the old command";
+  sim.run(0.0, 200ms);
+  sim.run(0.5, 600ms);
+  EXPECT_EQ(newest_left(board), 150);
+}
+
+TEST(ProResumePty, StartUpWithAZeroCommandIsNotHeld) {
+  FakeBoard board;
+  auto pro = make_pro(board);
+  ResumeSim sim(*pro, true);
+  sim.run(0.0, 1000ms);
+  sim.run(0.5, 1000ms);
+  EXPECT_FALSE(sim.gate.awaiting_zero());
+  EXPECT_EQ(newest_left(board), 150);
+}

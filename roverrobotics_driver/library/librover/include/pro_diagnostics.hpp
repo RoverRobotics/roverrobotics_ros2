@@ -294,6 +294,7 @@ struct ProDiagInput {
   /* driver state */
   bool estop = false;
   bool awaiting_release = false;
+  bool awaiting_zero_after_recovery = false;  // ProResumeGate
   bool stall_hold = false;
   bool stall_stop = false;
   bool halted = true;
@@ -1086,6 +1087,7 @@ class ProDiagnostics {
     }
     e.add("soft_estop", pro_bool(in.estop));
     e.add("awaiting_release", pro_bool(in.awaiting_release));
+    e.add("awaiting_zero_after_recovery", pro_bool(in.awaiting_zero_after_recovery));
     e.add("stall_hold", pro_bool(in.stall_hold));
     e.add("halted", pro_bool(in.halted));
     e.add("motion_blocked_by", blocked);
@@ -1101,6 +1103,12 @@ class ProDiagnostics {
     if (in.awaiting_release) {
       e.raise(PRO_DIAG_WARN, "release refused: centre the sticks (commands ignored until then)",
               "centre the sticks or let go of the pad");
+    }
+    if (in.awaiting_zero_after_recovery) {
+      e.raise(PRO_DIAG_WARN,
+              "waiting for a zero command after link recovery (link loss or board restart): "
+              "commands ignored until then",
+              "centre the sticks or let go of the pad (a zero cmd_vel)");
     }
     /* row 29 */
     if (!in.estop && in.halted && in.cmd_age_s >= 0) {

@@ -815,6 +815,8 @@ The shipped default is ``open_loop``; the default for the release is TBD after t
 
 Whatever the mode, the board's communication watchdog stops the tracks about 0.33 s after the computer goes quiet, and the driver itself stops the robot after ``cmd_vel_timeout_sec`` without a command. See the warning at the top of this section for what the watchdog does **not** do.
 
+**After a lost link or a board restart the robot does not drive off on its own.** The motors stay neutral while the link is down or the board is not ready. Once both are back, commands are ignored until a zero command arrives (sticks centred) or the command stream stops for ``cmd_vel_timeout_sec``, the same rule as the release of the emergency stop; ``rover_pro: safety`` shows "waiting for a zero command after link recovery" meanwhile. A firmware parameter write or control-mode change also closes the board gate for a moment, so the same applies after one. The first start is not held.
+
 ### Key settings in ``pro_config.yaml``
 
 | Parameter | Description |
@@ -907,7 +909,7 @@ The Rover Pro publishes one ``/diagnostics`` status per area, named ``rover_pro:
 | ``flipper`` | Flipper angle invalid, flipper not moving, offset not calibrated |
 | ``battery`` | Battery-overcurrent trip and latch, battery level, pack communication |
 | ``thermal`` | Over-temperature, fan not following its command, temperature sensor missing |
-| ``safety`` | Software emergency stop, ``cmd_vel`` timeout, waiting for the sticks to be centred |
+| ``safety`` | Software emergency stop, ``cmd_vel`` timeout, waiting for the sticks to be centred (after an emergency stop release, a lost link or a board restart) |
 | ``teleop`` | Controller disconnected or its battery low |
 | ``odometry`` | Odometry paused or stale |
 | ``polling`` | Register rates below target |
