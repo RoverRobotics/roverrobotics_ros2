@@ -12,7 +12,7 @@
 #include "protocol_pro.hpp"
 #include "pro_monitors.hpp"
 #include "pro_diagnostics.hpp"
-#include "pro_resume_gate.hpp"
+#include "command_holds.hpp"
 #include "protocol_zero_2.hpp"
 #include "protocol_mini_2wd_serial.hpp"
 #include "differential_robot.hpp"
@@ -83,8 +83,6 @@ class RobotDriver : public rclcpp::Node {
    * byte saturates (125 + 2.5 * 50 = 250), so linear_top_speed is capped here */
   const double PRO_MAX_LINEAR_SPEED_ = 2.5;
   const double PRO_DEFAULT_ANGULAR_TOP_SPEED_ = 4.84;  // the pad's ceiling
-  /* the flipper input is a raw byte offset; a held stick reads well above this */
-  const double FLIPPER_RELEASE_DEADBAND_ = 1.0;
   const double VELOCITY_PERIOD_S_ = 0.05;  // velocity_timer_
   const bool PUB_ODOM_TF_DEFAULT_ = false;
   const float GEAR_RATIO_DEFAULT_ = 1;
@@ -231,10 +229,6 @@ class RobotDriver : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr nav2_timer_;
   const double MONITOR_HZ_ = 20.0;
   bool stall_stop_ = false;      // stall_action "stop"
-  /* stall_action "stop" fired: commands are ignored until they return to 0
-   * (or the stream stops) */
-  bool stall_hold_ = false;
-  const double STALL_RELEASE_ZERO_ = 0.01;  // m/s and rad/s: "0" for the release
   bool open_loop_ff_ = false;    // open_loop_ff
   std::vector<std::string> nav2_node_patterns_;
   std::vector<std::string> nav2_check_topics_;
@@ -366,20 +360,21 @@ class RobotDriver : public rclcpp::Node {
   /* set by the link monitor on every loss, taken by the next control tick, so
    * a loss shorter than the tick still closes the resume gate */
   std::atomic<bool> pro_link_drop_seen_{false};
-  /* after a link loss or board restart: commands ignored until a zero one */
-  ProResumeGate resume_gate_;
+  /* the resume gate (after a link loss or board restart: commands ignored
+   * until a zero one), the stall hold (stall_action "stop": until the command
+   * returns to 0) and the e-stop hold (until the control is centred); every
+   * one also clears after cmd_vel_timeout_sec without a command */
+  CommandHolds holds_;
   rclcpp::Time link_reminder_time_{0, 0, RCL_STEADY_TIME};
   void on_pro_link_change(bool up, long age_ms);
 
   double cmd_vel_timeout_sec_;
   double boot_grace_sec_;
   double estop_release_deadband_;
-  bool awaiting_release_ = false;
   bool first_data_seen_ = false;
   rclcpp::Time node_start_time_;
   /* steady clock so a wall-clock jump (NTP at boot) can't defeat the timeout */
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
-  rclcpp::Time last_cmd_time_;
   float rest_wheel_rpm_;
   float brake_band_duty_;
   float brake_band_rpm_;

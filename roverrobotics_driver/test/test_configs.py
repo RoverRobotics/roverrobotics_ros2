@@ -166,7 +166,7 @@ def test_values_the_driver_would_reject(path):
     assert d == 0.0 or 0.9 <= d <= 1.0
     assert g('max_linear_acceleration', 0.0) >= 0.0
     assert g('max_angular_acceleration', 0.0) >= 0.0
-    assert 0.05 <= g('cmd_vel_timeout_sec', 0.3) <= 2.0, 'the stop-on-silence timeout'
+    assert 0.2 <= g('cmd_vel_timeout_sec', 0.3) <= 2.0, 'the stop-on-silence timeout'
     if g('ff_rpm_per_duty', 0.0) > 0.0:
         assert 'ff_static_duty' in p
 
