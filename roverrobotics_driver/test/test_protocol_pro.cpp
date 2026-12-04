@@ -4719,3 +4719,53 @@ TEST(ProFwProtectionPty, LiveSetOfAProtectionLimitNeedsPermission) {
   EXPECT_EQ(board.param(12), 400);
 }
 
+// ---- a partly written frame is not left queued ----
+
+TEST(SerialWrite, PartialFrameIsFlushedNotLeftOnTheLine) {
+  int master = -1, slave = -1;
+  char name[256];
+  ASSERT_EQ(openpty(&master, &slave, name, nullptr, nullptr), 0);
+  struct termios tio {};
+  ASSERT_EQ(tcgetattr(slave, &tio), 0);
+  cfmakeraw(&tio);
+  ASSERT_EQ(tcsetattr(slave, TCSANOW, &tio), 0);
+  const int fd = open(name, O_WRONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+  ASSERT_GE(fd, 0);
+  const std::vector<uint8_t> frame = {253, 1, 2, 3, 4, 5, 6};
+  // nobody reads: whole frames until the queue is full and one goes out in part
+  int sent = 0;
+  while (serial_write_all(fd, frame.data(), frame.size(), 2) == SerialWriteResult::OK &&
+         sent < 100000) {
+    sent++;
+  }
+  ASSERT_LT(sent, 100000);
+  auto drain = [&](std::vector<uint8_t> &out) {
+    std::vector<uint8_t> buf(65536);
+    while (true) {
+      struct pollfd pfd = {master, POLLIN, 0};
+      if (poll(&pfd, 1, 50) <= 0) break;
+      const ssize_t n = read(master, buf.data(), buf.size());
+      if (n <= 0) break;
+      out.insert(out.end(), buf.begin(), buf.begin() + n);
+    }
+  };
+  std::vector<uint8_t> got;
+  drain(got);
+  ASSERT_EQ(serial_write_all(fd, frame.data(), frame.size(), 100), SerialWriteResult::OK);
+  drain(got);
+  // only whole frames arrive, so the next frame starts on a frame boundary
+  ASSERT_GE(got.size(), frame.size());
+  EXPECT_EQ(got.size() % frame.size(), 0u) << got.size() << " bytes";
+  size_t off = got.size();
+  for (size_t i = 0; i < got.size(); i++) {
+    if (got[i] != frame[i % frame.size()]) {
+      off = i;
+      break;
+    }
+  }
+  EXPECT_EQ(off, got.size()) << "stream out of step at byte " << off;
+  close(fd);
+  close(master);
+  close(slave);
+}
+

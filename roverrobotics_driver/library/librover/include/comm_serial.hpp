@@ -13,7 +13,9 @@ enum class SerialWriteResult {
 /*
  * Writes len bytes to a non-blocking fd. A full output buffer gets at most
  * wait_ms in total (poll for POLLOUT); never blocks longer than that.
- * A TIMEOUT or ERROR may leave part of the data written.
+ * A TIMEOUT or ERROR that wrote only part of the data discards the fd's
+ * unsent output (tcflush TCOFLUSH), so no fragment stays queued ahead of the
+ * next write; bytes already sent cannot be taken back.
  */
 SerialWriteResult serial_write_all(int fd, const uint8_t *data, size_t len, int wait_ms);
 }  // namespace RoverRobotics
