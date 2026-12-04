@@ -353,7 +353,7 @@ All four default to ``1.0``. Use them to compensate for a wheel that runs fast o
 
 The timeout is a safety stop for a lost or stalled publisher. Any node commanding the robot must publish continuously, not once per change of speed.
 
-The timeout is measured on a monotonic clock, so a wall-clock jump (for example NTP correcting the time shortly after boot) can neither trigger it falsely nor disable it. Velocity commands containing ``NaN`` or infinity are rejected and logged, and do not refresh the timeout. A command smaller than 0.001 in both ``linear.x`` and ``angular.z`` is treated as a stop, so a planner that publishes a tiny residual such as ``1e-9`` still brings the robot fully to rest.
+The timeout is measured on a monotonic clock, so a wall-clock jump (for example NTP correcting the time shortly after boot) can neither trigger it falsely nor disable it. Velocity commands containing ``NaN`` or infinity are rejected, logged and treated as a stop (the robot ramps down), and do not refresh the timeout. A command smaller than 0.001 in both ``linear.x`` and ``angular.z`` is treated as a stop, so a planner that publishes a tiny residual such as ``1e-9`` still brings the robot fully to rest.
 
 The timeout is logged once, as ``cmd_vel timeout ... HALT.``, when commands stop arriving after the robot has been driven; it is not repeated while the robot sits idle.
 
@@ -869,7 +869,7 @@ The shipped value is ``3``. On 20009 the new bits 2–7 are all off by default a
 | D-pad left / right | Turn speed step |
 | Cross (✕) / Circle (○) | Software emergency stop / reset, as on every robot |
 
-The flipper command is the raw effort on ``cmd_vel`` ``angular.y`` (±125 = full power; positive lowers the flipper on the chassis tested). Trigger travel past the click maps onto ``flipper_min_effort`` to ``flipper_max_effort`` (28 to 55), so the flipper moves from the first bit of travel after the click. The D-pad turn step does not scale it. The flipper goes to neutral on an emergency stop, a ``cmd_vel`` timeout and a lost link. Whether to use the full trigger travel is still open (TBD).
+The flipper command is the raw effort on ``cmd_vel`` ``angular.y`` (±125 = full power; positive lowers the flipper on the chassis tested). Trigger travel past the click maps onto ``flipper_min_effort`` to ``flipper_max_effort`` (28 to 55), so the flipper moves from the first bit of travel after the click. The D-pad turn step does not scale it. A larger value is clamped to ±125. The flipper goes to neutral on an emergency stop, a ``cmd_vel`` timeout and a lost link. Whether to use the full trigger travel is still open (TBD).
 
 The PS5 features below are switched on in the ``ps5_features`` block of ``topics_pro.yaml``; every key can be overridden with ``--ros-args -p <name>:=<value>``. Other robots do not have the block, so they are unaffected.
 

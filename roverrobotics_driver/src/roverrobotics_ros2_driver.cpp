@@ -1262,17 +1262,28 @@ void RobotDriver::velocity_event_callback(
     geometry_msgs::msg::Twist::ConstSharedPtr msg) {
   if (!robot_data_ready()) return;
 
-  if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->angular.z)) {
-    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "non-finite cmd_vel ignored");
+  if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->angular.z) ||
+      (robot_type_ == "pro" && !std::isfinite(msg->angular.y))) {
+    /* a broken publisher: stop (ramped) rather than keep the last command; the
+     * message does not count as a fresh command or as centring the control */
+    target_linear_velocity_ = 0.0;
+    last_incoming_angular_z_ = 0.0;
+    target_flipper_ = 0.0;
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                         "non-finite cmd_vel: treated as a stop");
     return;
   }
   /* Rover Pro flipper: angular.y is a raw offset from the neutral byte 125,
-   * clamped to +-125 (full power) in librover. Positive lowers the flipper,
+   * clamped here to +-125 (full power). Positive lowers the flipper,
    * negative raises it; about +-26..35 moves it, below ~25 it stalls. It is
    * only applied while cmd_vel keeps arriving (send it at 10 Hz or more) and
    * is neutral on e-stop, cmd_vel timeout and link loss. Other robots ignore it. */
-  const double flipper =
-      (robot_type_ == "pro" && std::isfinite(msg->angular.y)) ? msg->angular.y : 0.0;
+  const double flipper = robot_type_ == "pro" ? pro_flipper_command(msg->angular.y) : 0.0;
+  if (flipper != msg->angular.y && robot_type_ == "pro") {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                         "cmd_vel angular.y %g clamped to +-%.0f", msg->angular.y,
+                         PRO_FLIPPER_COMMAND_MAX);
+  }
   if (stall_hold_) {
     /* after a stall stop the command itself must return to 0: a stall command is
      * small, often inside the e-stop release deadband */
