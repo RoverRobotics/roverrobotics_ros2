@@ -1092,13 +1092,29 @@ void RobotDriver::publish_robot_status() {
     // no pack current sensor: VESC input current is one motor's draw or regen, so charging cannot be detected
     battery_msg.power_supply_status = sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_UNKNOWN;
   } else {
+    /* reg 24 (section A) counts x battery_volts_per_count_a (calibrated per
+     * robot, nominal 17.08 mV).  The two sections are in parallel on one bus,
+     * so this is the bus voltage; section B is in /diagnostics.  NaN
+     * (BatteryState: unknown) on an unknown build, before reg 24 answers, when
+     * its reading is stale, while the board boots and while it reads 0 (the
+     * firmware's value before its first sample), never a stale or 0 V value. */
+    ProProtocolObject *pro = pro_robot();
+    const ProBoardInfo board = pro ? pro->board_info() : ProBoardInfo{};
+    const bool booting = pro_board_booting(board);
+    const double volts = pro_battery_volts(
+        robot_data_, battery_calibration_,
+        pro && pro->firmware_info().battery != ProFirmwareInfo::BATTERY_NONE, booting);
+    battery_msg.voltage = static_cast<float>(volts);
     /* SMBus SOC (regs 34/36, FW 20007+) when valid; the reg 24 voltage map
-     * (which swings with load) only without one */
-    const double voltage_pct = mapValue(robot_data_.battery1_SOC, inMin, inMax, outMin, outMax);
-    battery_msg.percentage = voltage_pct;
-    if (ProProtocolObject *pro = pro_robot()) {
+     * (which swings with load) only without one, and unknown (NaN) when the
+     * voltage is */
+    const double voltage_pct =
+        std::isnan(volts) ? std::nan("")
+                          : mapValue(robot_data_.battery1_SOC, inMin, inMax, outMin, outMax);
+    battery_msg.percentage = static_cast<float>(voltage_pct);
+    if (pro) {
       const ProBatteryPercent p =
-          battery_soc_.update(steady_clock_.now().seconds(), pro->board_info(), voltage_pct);
+          battery_soc_.update(steady_clock_.now().seconds(), board, voltage_pct);
       battery_msg.percentage = static_cast<float>(p.percent);
       if (p.source != battery_pct_source_) {
         RCLCPP_INFO(get_logger(), "battery percentage source: %s (%s)", p.source.c_str(),
@@ -1106,23 +1122,14 @@ void RobotDriver::publish_robot_status() {
         battery_pct_source_ = p.source;
       }
     }
-    /* reg 24 (section A) counts x battery_volts_per_count_a (calibrated per
-     * robot, nominal 17.08 mV).  The two sections are in parallel on one bus,
-     * so this is the bus voltage; section B is in /diagnostics.  NaN
-     * (BatteryState: unknown) before reg 24 answers or on an unknown build. */
-    battery_msg.voltage = std::numeric_limits<float>::quiet_NaN();
-    if (ProProtocolObject *pro = pro_robot()) {
-      if (pro->firmware_info().battery != ProFirmwareInfo::BATTERY_NONE) {
-        battery_msg.voltage =
-            static_cast<float>(battery_calibration_.volts(0, robot_data_.pro_battery_counts[0]));
-      }
-    }
     battery_msg.current = robot_data_.battery2_current;
 
-    /* reg 38 = 0xDADA: on the dock, charging (FULL from 100 %); any other
-     * value (0xFFFF off the dock) means the packs supply the robot:
-     * DISCHARGING; no fresh reg 38: UNKNOWN. No current register is used: the
-     * board's battery currents do not change while charging on the dock. */
+    /* reg 38 = 0xDADA: on the dock, charging (FULL from 100 %); 0xFFFF (off
+     * the dock) or any other non-zero value means the packs supply the robot:
+     * DISCHARGING. UNKNOWN without a fresh reg 38, while the board boots or
+     * while reg 38 reads 0 (not read from the dock's charger yet). No current
+     * register is used: the board's battery currents do not change while
+     * charging on the dock. */
     static_assert(PRO_SUPPLY_CHARGING ==
                       sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_CHARGING &&
                   PRO_SUPPLY_DISCHARGING ==
@@ -1130,9 +1137,8 @@ void RobotDriver::publish_robot_status() {
                   PRO_SUPPLY_FULL == sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_FULL &&
                   PRO_SUPPLY_UNKNOWN == sensor_msgs::msg::BatteryState::POWER_SUPPLY_STATUS_UNKNOWN,
                   "ProPowerSupplyStatus follows sensor_msgs/BatteryState");
-    battery_msg.power_supply_status = static_cast<uint8_t>(pro_power_supply_status(
-        robot_data_.pro_charger_fresh ? robot_data_.pro_charger_state : -1,
-        battery_msg.percentage));
+    battery_msg.power_supply_status = static_cast<uint8_t>(
+        pro_battery_supply_status(robot_data_, booting, battery_msg.percentage));
   }
 
   battery_soc_publisher_->publish(battery_msg);

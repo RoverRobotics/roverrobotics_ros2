@@ -1177,6 +1177,10 @@ TEST(ProFirmwarePty, UnknownBuildWithOverrideDrives) {
   EXPECT_TRUE(info.override_used);
   EXPECT_EQ(info.profile, "conservative");
   EXPECT_EQ(info.rpm_scale, 2.0);
+  for (int reg : {26, 38}) {
+    EXPECT_EQ(std::count(info.poll_registers.begin(), info.poll_registers.end(), reg), 0)
+        << "reg " << reg << " polled on a build of unknown meaning";
+  }
   drive(*pro, 1.0, 0.0, 0.0, 400ms);
   EXPECT_EQ(board.frames().back().l, 175);
   EXPECT_NEAR(pro->status_request().linear_vel, 1000 * 2 * RPM_TO_MPS, 1e-4);
@@ -4431,6 +4435,117 @@ TEST(ProFw20009, DockStateAndSectionVoltagesArePolled) {
   board.set_mode(FakeBoard::SILENT);
   std::this_thread::sleep_for(400ms);
   EXPECT_FALSE(pro->status_request().pro_charger_fresh);
+}
+
+TEST(ProFw20009, BatteryStateUnknownWhenStaleBootingOrZero) {
+  using namespace RoverRobotics;
+  ProBatteryCalibration cal;
+  robotData d;
+  d.pro_battery_counts[0] = 900;
+  d.pro_battery_fresh[0] = true;
+  EXPECT_NEAR(pro_battery_volts(d, cal, true, false), 900 * 0.01724, 1e-9);
+  EXPECT_TRUE(std::isnan(pro_battery_volts(d, cal, false, false))) << "unknown build";
+  EXPECT_TRUE(std::isnan(pro_battery_volts(d, cal, true, true))) << "board booting";
+  d.pro_battery_fresh[0] = false;
+  EXPECT_TRUE(std::isnan(pro_battery_volts(d, cal, true, false))) << "stale";
+  d.pro_battery_fresh[0] = true;
+  d.pro_battery_counts[0] = 0;
+  EXPECT_TRUE(std::isnan(pro_battery_volts(d, cal, true, false))) << "before the first sample";
+  d.pro_battery_counts[0] = -1;
+  EXPECT_TRUE(std::isnan(pro_battery_volts(d, cal, true, false))) << "never read";
+
+  d.pro_charger_fresh = true;
+  d.pro_charger_state = 0xFFFF;
+  EXPECT_EQ(pro_battery_supply_status(d, false, 80.0), PRO_SUPPLY_DISCHARGING);
+  d.pro_charger_state = 0xDADA;
+  EXPECT_EQ(pro_battery_supply_status(d, false, 80.0), PRO_SUPPLY_CHARGING);
+  EXPECT_EQ(pro_battery_supply_status(d, false, 100.0), PRO_SUPPLY_FULL);
+  EXPECT_EQ(pro_battery_supply_status(d, true, 80.0), PRO_SUPPLY_UNKNOWN) << "board booting";
+  d.pro_charger_state = 0;
+  EXPECT_EQ(pro_battery_supply_status(d, false, 80.0), PRO_SUPPLY_UNKNOWN)
+      << "the charger not read yet is not off the dock";
+  d.pro_charger_state = 0xFFFF;
+  d.pro_charger_fresh = false;
+  EXPECT_EQ(pro_battery_supply_status(d, false, 80.0), PRO_SUPPLY_UNKNOWN) << "stale";
+
+  ProBoardInfo b;
+  EXPECT_FALSE(pro_board_booting(b)) << "no reg 100 on this build";
+  b.applicable = true;
+  for (auto ph : {ProBoardInfo::PHASE_CAPS, ProBoardInfo::PHASE_BOOT}) {
+    b.phase = ph;
+    EXPECT_TRUE(pro_board_booting(b)) << ph;
+  }
+  for (auto ph : {ProBoardInfo::PHASE_BOUNDS, ProBoardInfo::PHASE_VALUES, ProBoardInfo::PHASE_SYNC,
+                  ProBoardInfo::PHASE_MODE, ProBoardInfo::PHASE_READY, ProBoardInfo::PHASE_JOB}) {
+    b.phase = ph;
+    EXPECT_FALSE(pro_board_booting(b)) << ph;
+  }
+}
+
+TEST(ProFw20009, BatteryStateUnknownThroughABoardRestart) {
+  using namespace RoverRobotics;
+  FakeBoard board;
+  board.set_firmware(firmware_20009());
+  board.set_override(38, 0xFFFF);  // off the dock
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(default_targets());
+  ASSERT_TRUE(wait_board_ready(*pro, 12000ms));
+  const ProBatteryCalibration cal;
+  auto volts = [&] {
+    return pro_battery_volts(pro->status_request(), cal, true,
+                             pro_board_booting(pro->board_info()));
+  };
+  auto supply = [&] {
+    return pro_battery_supply_status(pro->status_request(),
+                                     pro_board_booting(pro->board_info()), 80.0);
+  };
+  bool known = false;
+  for (int k = 0; k < 60 && !known; k++) {
+    drive(*pro, 0.0, 0.0, 0.0, 100ms);
+    known = !std::isnan(volts()) && supply() == PRO_SUPPLY_DISCHARGING;
+  }
+  ASSERT_TRUE(known);
+  EXPECT_NEAR(volts(), 900 * 0.01724, 1e-6);
+  // a board restart with replies continuing: the board boots for 1.5 s
+  const auto n = pro->board_info().ready_count;
+  board.reset_board(1500);
+  bool seen_booting = false;
+  const auto t0 = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - t0 < 1200ms) {
+    drive(*pro, 0.0, 0.0, 0.0, 20ms);
+    if (!pro_board_booting(pro->board_info())) continue;
+    seen_booting = true;
+    EXPECT_TRUE(std::isnan(volts())) << "a voltage published while the board boots";
+    EXPECT_EQ(supply(), PRO_SUPPLY_UNKNOWN);
+  }
+  EXPECT_TRUE(seen_booting);
+  bool again = false;
+  for (int k = 0; k < 120 && !again; k++) {
+    drive(*pro, 0.0, 0.0, 0.0, 100ms);
+    again = wait_board_ready(*pro, 1ms, n);
+  }
+  ASSERT_TRUE(again);
+  known = false;
+  for (int k = 0; k < 60 && !known; k++) {
+    drive(*pro, 0.0, 0.0, 0.0, 100ms);
+    known = !std::isnan(volts()) && supply() == PRO_SUPPLY_DISCHARGING;
+  }
+  EXPECT_TRUE(known) << "back after the restart";
+  // reg 24 answering 0 (the firmware before its first sample): not 0 V
+  board.set_override(24, 0);
+  bool zero = false;
+  for (int k = 0; k < 60 && !zero; k++) {
+    drive(*pro, 0.0, 0.0, 0.0, 100ms);
+    zero = pro->status_request().pro_battery_counts[0] == 0;
+  }
+  ASSERT_TRUE(zero);
+  EXPECT_TRUE(std::isnan(volts()));
+  // link lost: neither reading is fresh any more
+  board.set_override(24, 900);
+  board.set_mode(FakeBoard::SILENT);
+  std::this_thread::sleep_for(400ms);
+  EXPECT_TRUE(std::isnan(volts()));
+  EXPECT_EQ(supply(), PRO_SUPPLY_UNKNOWN);
 }
 
 TEST(ProFw20009, A20008BoardGetsNoNewRegistersAndKeepsItsLimits) {
