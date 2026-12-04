@@ -12,6 +12,7 @@
 #include "protocol_pro.hpp"
 #include "pro_monitors.hpp"
 #include "pro_diagnostics.hpp"
+#include "pro_resume_gate.hpp"
 #include "protocol_zero_2.hpp"
 #include "protocol_mini_2wd_serial.hpp"
 #include "differential_robot.hpp"
@@ -360,6 +361,11 @@ class RobotDriver : public rclcpp::Node {
   /* Rover Pro: set by librover's link monitor thread (on_pro_link_change),
    * so a link loss is logged and gated even while this executor is busy */
   std::atomic<bool> pro_link_down_{false};
+  /* set by the link monitor on every loss, taken by the next control tick, so
+   * a loss shorter than the tick still closes the resume gate */
+  std::atomic<bool> pro_link_drop_seen_{false};
+  /* after a link loss or board restart: commands ignored until a zero one */
+  ProResumeGate resume_gate_;
   rclcpp::Time link_reminder_time_{0, 0, RCL_STEADY_TIME};
   void on_pro_link_change(bool up, long age_ms);
 

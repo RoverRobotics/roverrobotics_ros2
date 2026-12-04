@@ -742,6 +742,15 @@ TEST(ProDiagnostics, Row30WaitingForRelease) {
   EXPECT_NE(val(es["safety"], "action").find("centre the sticks"), std::string::npos);
 }
 
+TEST(ProDiagnostics, WaitingForZeroAfterLinkRecovery) {
+  ProDiagInput in = healthy();
+  EXPECT_EQ(val(once(in)["safety"], "awaiting_zero_after_recovery"), "false");
+  in.awaiting_zero_after_recovery = true;
+  auto es = once(in);
+  EXPECT_STATUS(es["safety"], WARN, "waiting for a zero command after link recovery");
+  EXPECT_EQ(val(es["safety"], "awaiting_zero_after_recovery"), "true");
+}
+
 // ---- teleop ----
 
 TEST(ProDiagnostics, Row31PadDisconnectedOrLow) {

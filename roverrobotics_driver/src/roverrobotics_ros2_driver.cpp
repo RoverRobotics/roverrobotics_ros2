@@ -551,6 +551,7 @@ void RobotDriver::on_pro_link_change(bool up, long age_ms) {
     return;
   }
   pro_link_down_ = true;
+  pro_link_drop_seen_ = true;
   RCLCPP_ERROR(get_logger(),
                "link to the robot lost: no valid reply for %ld ms. "
                "Motors held neutral and odometry paused until it returns",
@@ -1296,6 +1297,23 @@ void RobotDriver::velocity_event_callback(
                          "cmd_vel angular.y %g clamped to +-%.0f", msg->angular.y,
                          PRO_FLIPPER_COMMAND_MAX);
   }
+  if (robot_type_ == "pro") {
+    /* after a link loss or a board restart the robot does not drive off on the
+     * command that is still arriving: it waits for a zero (centred) one */
+    const bool zero = std::abs(msg->linear.x) < estop_release_deadband_ &&
+                      std::abs(msg->angular.z) < estop_release_deadband_ &&
+                      std::abs(flipper) < FLIPPER_RELEASE_DEADBAND_;
+    const bool was_waiting = resume_gate_.awaiting_zero();
+    if (!resume_gate_.command(zero, steady_clock_.now().seconds())) {
+      RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 2000,
+                           "waiting for a zero command after link recovery "
+                           "(link loss or board restart): commands ignored");
+      return;
+    }
+    if (was_waiting) {
+      RCLCPP_INFO(get_logger(), "zero command after the link recovery: driving re-enabled");
+    }
+  }
   if (stall_hold_) {
     /* after a stall stop the command itself must return to 0: a stall command is
      * small, often inside the e-stop release deadband */
@@ -1344,7 +1362,25 @@ void RobotDriver::publish_ramped_velocity()
      * neutral; keep the ramp at rest too so motion starts from zero once it
      * is identified */
     ProProtocolObject *pro = pro_robot();
-    if (pro && !pro->firmware_motion_allowed()) {
+    const bool motion_allowed = !pro || pro->firmware_motion_allowed();
+    {
+      const double now = steady_clock_.now().seconds();
+      const bool link_dropped = pro_link_drop_seen_.exchange(false);
+      const bool was_waiting = resume_gate_.awaiting_zero();
+      resume_gate_.update(motion_allowed && !link_dropped && !pro_link_down_ &&
+                              robot_->is_connected(), now);
+      if (!was_waiting && resume_gate_.awaiting_zero()) {
+        target_linear_velocity_ = 0.0;
+        last_incoming_angular_z_ = 0.0;
+        target_flipper_ = 0.0;
+        RCLCPP_WARN(get_logger(), "motion gate closed (link loss or board restart): once it "
+                                  "reopens, commands are ignored until a zero command");
+      }
+      if (resume_gate_.tick(now, cmd_vel_timeout_sec_)) {
+        RCLCPP_INFO(get_logger(), "no command since the link recovery: driving re-enabled");
+      }
+    }
+    if (!motion_allowed) {
       target_linear_velocity_ = 0.0;
       last_linear_velocity_ = 0.0;
       last_incoming_angular_z_ = 0.0;
@@ -2968,6 +3004,7 @@ void RobotDriver::publish_pro_diagnostics() {
   in.board = pro->board_info();
   in.estop = estop_state_;
   in.awaiting_release = awaiting_release_;
+  in.awaiting_zero_after_recovery = resume_gate_.awaiting_zero();
   in.stall_hold = stall_hold_;
   in.stall_stop = stall_stop_;
   in.halted = halted_;
