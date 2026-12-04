@@ -61,6 +61,25 @@ class PadMotion:
         return []
 
     def _run(self):
+        # never ends: any failure is logged and the reader starts again, so the
+        # drop stop does not disappear silently
+        last_log = None
+        while True:
+            try:
+                self._run_once()
+            except Exception as e:   # noqa: BLE001 (keep the stop layer alive)
+                now = time.monotonic()
+                if last_log is None or now - last_log >= 30.0:
+                    self._log.error(f'drop stop: motion reader failed ({type(e).__name__}: {e}); '
+                                    'restarting it')
+                    last_log = now
+                try:
+                    self._det.reset()
+                except Exception:   # noqa: BLE001
+                    pass
+                time.sleep(1.0)
+
+    def _run_once(self):
         while True:
             nodes = self._find()
             fd = None
