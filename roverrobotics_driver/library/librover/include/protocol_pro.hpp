@@ -868,6 +868,10 @@ class RoverRobotics::ProProtocolObject
    * set_allow_firmware_param_save(true) */
   ProFwResult fw_save();
   void set_allow_firmware_param_save(bool allow);
+  /* protection ids (ProFwParamSpec::protection) are written only when this is
+   * true or their configured target is >= 0: a factory reset or a live set
+   * never turns one into a target otherwise (default false) */
+  void set_allow_firmware_protection_params(bool allow);
   /* armed 3x 245/5A: firmware defaults into RAM (not saved); the targets
    * become the defaults */
   ProFwResult fw_factory_reset();
@@ -1177,6 +1181,10 @@ class RoverRobotics::ProProtocolObject
   enum JobKind { JOB_NONE, JOB_WRITE, JOB_SAVE, JOB_DEFAULTS, JOB_MODE };
   JobKind job_kind_ = JOB_NONE;
   bool allow_param_save_ = false;
+  bool allow_protection_params_ = false;
+  /* false for a protection id the driver may not write (see
+   * set_allow_firmware_protection_params) */
+  bool protection_write_permitted_locked(int id) const;
   unsigned long job_serial_ = 0;
   unsigned long job_done_serial_ = 0;
   ProFwResult job_result_;

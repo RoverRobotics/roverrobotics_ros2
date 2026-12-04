@@ -2958,6 +2958,7 @@ void ProProtocolObject::board_sync() {
   for (int id = 0; id < board_.param_count; id++) {
     const long t = board_.target[id];
     if (t < 0 || t == board_.value[id]) continue;
+    if (!protection_write_permitted_locked(id)) continue;  // never without permission
     if (t < board_.min[id] || t > board_.max[id]) {
       errors->push_back(strf("%s = %ld outside the board's [%ld, %ld], not written%s",
                              pro_fw_param_ros_name(id).c_str(), t, board_.min[id],
@@ -3218,8 +3219,9 @@ ProFwResult ProProtocolObject::run_job(std::unique_lock<std::mutex> &lock,
             differs += strf("%s%s = %ld (default %ld)", differs.empty() ? "" : ", ",
                             board_spec(i).name, v, board_.def[i]);
           }
-          // the board's RAM is the new configuration until changed again
-          if (v >= 0 && v != REG_UNSUPPORTED_) {
+          // the board's RAM is the new configuration until changed again;
+          // a protection id stays the board's own unless the driver may write it
+          if (v >= 0 && v != REG_UNSUPPORTED_ && protection_write_permitted_locked(i)) {
             board_.target[i] = v;
             board_.target_source[i] = ProBoardInfo::TARGET_LIVE;
           }
@@ -3423,6 +3425,10 @@ ProFwResult ProProtocolObject::fw_param_set(int id, long value) {
                                                    : "firmware table",
                         flipper ? "" : layout_hint(id, value).c_str()));
   }
+  if (!flipper && !protection_write_permitted_locked(id)) {
+    return fw_fail(name + " is a protection limit: written only with "
+                          "allow_firmware_protection_params: true");
+  }
   const long current = flipper ? board_.flipper_offset : board_.value[id];
   if (board_.phase == ProBoardInfo::PHASE_READY && current == value) {
     if (flipper) {
@@ -3447,6 +3453,18 @@ void ProProtocolObject::set_flipper_offset_target(long degrees) {
 void ProProtocolObject::set_allow_firmware_param_save(bool allow) {
   std::lock_guard<std::mutex> lock(robotstatus_mutex_);
   allow_param_save_ = allow;
+}
+
+void ProProtocolObject::set_allow_firmware_protection_params(bool allow) {
+  std::lock_guard<std::mutex> lock(robotstatus_mutex_);
+  allow_protection_params_ = allow;
+}
+
+bool ProProtocolObject::protection_write_permitted_locked(int id) const {
+  if (id < 0 || id >= board_.param_count || !board_spec(id).protection) return true;
+  if (allow_protection_params_) return true;
+  const auto cfg = fw_param_configured_targets_locked(board_.layout, fw_profile_, nullptr);
+  return cfg[id] >= 0;
 }
 
 ProFwResult ProProtocolObject::fw_save() {
