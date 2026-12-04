@@ -4719,6 +4719,33 @@ TEST(ProFwProtectionPty, LiveSetOfAProtectionLimitNeedsPermission) {
   EXPECT_EQ(board.param(12), 400);
 }
 
+// ---- setpoint dither: a stop clears the rounding carry ----
+
+TEST(ProFw20007, SetpointDitherRestartsAfterATimeout) {
+  FakeBoard board;
+  board.set_firmware(firmware_20007());
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(without_protection(targets_20007()));
+  pro->set_control_mode(RoverRobotics::PRO_FIRMWARE_CLOSED_LOOP);
+  ASSERT_TRUE(wait_board_ready(*pro, 5000ms));
+  pro->set_setpoint_dither(true);
+  // 0.03 m/s = 1.5 bytes: a fresh start rounds 1.5 up (127), then carries -0.5
+  for (int trial = 0; trial < 8; trial++) {
+    drive(*pro, 0.03, 0.0, 0.0, std::chrono::milliseconds(200 + 35 * trial));
+    std::this_thread::sleep_for(400ms);  // command timeout: stop
+    board.clear();
+    drive(*pro, 0.03, 0.0, 0.0, 300ms);
+    int first = -1;
+    for (const auto &f : board.frames()) {
+      if (f.l != 125) {
+        first = f.l;
+        break;
+      }
+    }
+    EXPECT_EQ(first, 127) << "trial " << trial << ": carry left over from before the stop";
+  }
+}
+
 // ---- a partly written frame is not left queued ----
 
 TEST(SerialWrite, PartialFrameIsFlushedNotLeftOnTheLine) {
