@@ -3571,6 +3571,14 @@ ProFwResult ProProtocolObject::fw_factory_reset() {
     return fw_fail("this firmware has no parameter table (needs FW 20004 or later)");
   }
   if (!board_.layout_error.empty()) return fw_fail(board_.layout_error);
+  /* the firmware loads its defaults into RAM for every id, the protection
+   * limits too: a stricter saved watchdog, battery trip, current limit or
+   * low-voltage warning would be relaxed until the next reboot */
+  if (!allow_protection_params_) {
+    return fw_fail("refused: a factory reset also loads the firmware's default protection "
+                   "limits (watchdog, battery trip, current limits) until the next reboot; "
+                   "needs allow_firmware_protection_params: true");
+  }
   return run_job(lock, JOB_DEFAULTS, 0, 0, board_.mode_active);
 }
 

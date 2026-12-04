@@ -927,7 +927,8 @@ class RoverRobotics::ProProtocolObject
    * never turns one into a target otherwise (default false) */
   void set_allow_firmware_protection_params(bool allow);
   /* armed 3x 245/5A: firmware defaults into RAM (not saved); the targets
-   * become the defaults */
+   * become the defaults. Refused without allow_firmware_protection_params:
+   * the firmware resets the protection limits in RAM too */
   ProFwResult fw_factory_reset();
   /* FW 20006 flipper offset target, -1 = leave (written at ready when it
    * differs; the firmware stores it to flash at once) */
