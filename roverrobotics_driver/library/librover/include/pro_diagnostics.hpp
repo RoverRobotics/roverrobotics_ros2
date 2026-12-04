@@ -289,6 +289,7 @@ struct ProDiagInput {
   double since_start_s = 0.0;
   double boot_grace_s = 5.0;
   robotData data{};
+  ProBatteryCalibration battery_calibration;  // regs 24/26 V per count
   ProFirmwareInfo fw;
   ProBoardInfo board;
   /* driver state */
@@ -976,7 +977,15 @@ class ProDiagnostics {
                             : in.fw.battery == ProFirmwareInfo::BATTERY_SOC_A ? "reg34" : "none");
     e.add("soc_raw", pro_fmt("%.0f", d.battery1_SOC));
     e.add("battery_age_ms", std::to_string(static_cast<long>(d.battery_age_ms)));
-    e.add("voltage_decode", "on hold (reg 24/26 calibration, SBS later)");
+    /* regs 24/26 with the per-robot scales BatteryState.voltage uses (A) */
+    const ProBatteryCalibration &cal = in.battery_calibration;
+    for (int i = 0; i < 2; i++) {
+      const std::string side = i == 0 ? "a" : "b";
+      const long counts = d.pro_battery_counts[i];
+      e.add("battery_" + side + "_volts", counts < 0 ? "" : pro_fmt("%.2f", cal.volts(i, counts)));
+      e.add("battery_" + side + "_counts", pro_num(counts));
+      e.add("battery_volts_per_count_" + side, pro_fmt("%.5f", cal.volts_per_count[i]));
+    }
     const bool bits = telemetry_bits(in);
     e.add("low_voltage_flag", bits ? pro_bool(b.faults_live & ProBoardInfo::LF_LOW_VOLTAGE) : "");
     e.add("overcurrent_flag", bits ? pro_bool(b.faults_live & ProBoardInfo::LF_BAT_OC) : "");

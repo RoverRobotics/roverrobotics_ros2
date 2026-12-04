@@ -249,6 +249,8 @@ class RobotDriver : public rclcpp::Node {
   ProI2c2Monitor i2c2_monitor_;
   /* BatteryState.percentage: SMBus SOC when valid, else the reg 24 map */
   ProBatterySoc battery_soc_;
+  /* regs 24/26 V per count (battery_volts_per_count_a/_b) */
+  ProBatteryCalibration battery_calibration_;
   std::string battery_pct_source_;  // the source last logged
   /* firmware_closed_loop bytes per m/s, 0 = 50 with fw.sp_scale as configured */
   double pro_bytes_per_mps_ = 0.0;

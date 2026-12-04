@@ -273,6 +273,32 @@ bool pro_fw_layout_has_cl(long layout) {
   return layout == PRO_FW_PARAM_LAYOUT_012E || layout == PRO_FW_PARAM_LAYOUT_0130;
 }
 
+std::vector<std::string> ProBatteryCalibration::validate() {
+  std::vector<std::string> out;
+  const char *names[2] = {"battery_volts_per_count_a", "battery_volts_per_count_b"};
+  const double defaults[2] = {PRO_BATTERY_V_PER_COUNT_A_DEFAULT,
+                              PRO_BATTERY_V_PER_COUNT_B_DEFAULT};
+  for (int i = 0; i < 2; i++) {
+    const double v = volts_per_count[i];
+    if (std::isfinite(v) && v >= PRO_BATTERY_V_PER_COUNT_MIN &&
+        v <= PRO_BATTERY_V_PER_COUNT_MAX) {
+      continue;
+    }
+    char line[160];
+    std::snprintf(line, sizeof(line), "%s %g V/count outside [%.4f, %.4f], using %.5f",
+                  names[i], v, PRO_BATTERY_V_PER_COUNT_MIN, PRO_BATTERY_V_PER_COUNT_MAX,
+                  defaults[i]);
+    out.push_back(line);
+    volts_per_count[i] = defaults[i];
+  }
+  return out;
+}
+
+double ProBatteryCalibration::volts(int section, long counts) const {
+  if (section < 0 || section > 1 || counts < 0) return std::nan("");
+  return pro_vcell_volts(counts, volts_per_count[section]);
+}
+
 std::string pro_cl_flag_names(long flags) {
   static const char *const names[9] = {"slew_integration", "start_without_p", "stick",
                                        "dir_glitch",       "thermal_derate",  "bat_ilim",
@@ -764,6 +790,8 @@ void ProProtocolObject::fill_freshness(
       data.battery_age_ms = -1;
       break;
   }
+  data.pro_battery_age_ms[0] = register_age_ms(REG_PWR_BAT_VOLTAGE_A, now);
+  data.pro_battery_age_ms[1] = register_age_ms(REG_PWR_BAT_VOLTAGE_B, now);
   // a few periods of the RPM target, or of the scaled rate if that is slower
   double rpm_hz = poll_.rates().rpm_hz;
   if (poll_.polls(REG_MOTOR_FB_RPM_LEFT)) {
@@ -1461,7 +1489,8 @@ void ProProtocolObject::resolve_firmware(ProFirmwareInfo::Family family,
  * is re-read separately every BUILD_RECHECK_S_. Reg 64 is in no list: it
  * aliases right RPM on 1.0.9/20002, is stale data on 2.0.0 and 0x8000 on
  * 20003. Regs 28/30 (EncoderInterval) and 38 (charger state) are decoded into
- * nothing, so they are not polled; 28 is still read by the alias probe.
+ * nothing, so they are not polled; 28 is still read by the alias probe. Reg 26
+ * (section B voltage) is in the slow group.
  */
 void ProProtocolObject::apply_profile() {
   static const std::vector<uint8_t> legacy_poll = {
@@ -1469,7 +1498,8 @@ void ProProtocolObject::apply_profile() {
       REG_MOTOR_FB_CURRENT_LEFT, REG_MOTOR_FB_CURRENT_RIGHT,
       REG_MOTOR_TEMP_LEFT,       REG_MOTOR_TEMP_RIGHT,
       REG_PWR_BAT_VOLTAGE_A,     REG_MOTOR_FLIPPER_ANGLE,
-      REG_FLIPPER_FB_POSITION_POT1, REG_FLIPPER_FB_POSITION_POT2};
+      REG_FLIPPER_FB_POSITION_POT1, REG_FLIPPER_FB_POSITION_POT2,
+      REG_PWR_BAT_VOLTAGE_B};
   fw_.override_used = false;
   fw_.motion_allowed = true;
   switch (fw_.family) {
@@ -1510,7 +1540,8 @@ void ProProtocolObject::apply_profile() {
                             REG_MOTOR_FLIPPER_ANGLE,
                             REG_FLIPPER_FB_POSITION_POT1,
                             REG_FLIPPER_FB_POSITION_POT2,
-                            to_computer_REG_MOTOR_SIDE_FAN_SPEED};
+                            to_computer_REG_MOTOR_SIDE_FAN_SPEED,
+                            REG_PWR_BAT_VOLTAGE_B};
       if (caps & ProFirmwareInfo::CAP_SOC_A_VALID) {
         fw_.poll_registers.push_back(REG_ROBOT_REL_SOC_A);
       }
@@ -1752,11 +1783,13 @@ void ProProtocolObject::apply_register(uint8_t reg, int16_t b) {
       robotstatus_.motor2_temp = b;
       break;
     case REG_PWR_BAT_VOLTAGE_A:
+      robotstatus_.pro_battery_counts[0] = static_cast<uint16_t>(b);
       if (fw_.battery == ProFirmwareInfo::BATTERY_REG24) {
         robotstatus_.battery1_SOC = b;
       }
       break;
     case REG_PWR_BAT_VOLTAGE_B:
+      robotstatus_.pro_battery_counts[1] = static_cast<uint16_t>(b);
       break;
     case EncoderInterval_0:
       break;
