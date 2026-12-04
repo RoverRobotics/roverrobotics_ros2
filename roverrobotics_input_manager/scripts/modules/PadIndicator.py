@@ -115,7 +115,8 @@ class PadIndicator:
         self._autonomy = False
         self._moving = False
         self._still_since = time.monotonic()
-        self._soc = None
+        self._soc = None            # shown; None = unknown
+        self._soc_taken = None      # the rest filter's last accepted value, kept while unknown
         self._charging = False
         self._driver_seen = None
         self._hardware_fault = False
@@ -153,11 +154,17 @@ class PadIndicator:
         self._autonomy = bool(active)
 
     def set_battery(self, soc, charging):
-        # SOC is voltage-derived, so load sag and regen fake it: only take it once the motors rest
-        rested = not self._moving and time.monotonic() - self._still_since >= BATT_REST_S
-        if self._soc is None or soc is None or rested:
-            self._soc = soc
+        # SOC is voltage-derived, so load sag and regen fake it: only take it once the motors rest.
+        # An unknown reading (None or NaN: stale, booting) shows nothing but keeps the last
+        # accepted value, so the next reading still has to pass the rest filter
         self._charging = bool(charging)
+        if soc is None or soc != soc:
+            self._soc = None
+            return
+        rested = not self._moving and time.monotonic() - self._still_since >= BATT_REST_S
+        if self._soc_taken is None or rested:
+            self._soc_taken = soc
+        self._soc = self._soc_taken
 
     def set_hardware_fault(self, faulted):
         # the robot is alive but refuses to move: a stale VESC holds all motors stopped
