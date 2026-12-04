@@ -1621,6 +1621,16 @@ unsigned long ProProtocolObject::port_losses() {
   return serial ? serial->port_losses() : 0;
 }
 
+unsigned long ProProtocolObject::tx_dropped_frames() {
+  auto *serial = dynamic_cast<CommSerial *>(comm_base_.get());
+  return serial ? serial->tx_dropped_frames() : 0;
+}
+
+unsigned long ProProtocolObject::tx_write_errors() {
+  auto *serial = dynamic_cast<CommSerial *>(comm_base_.get());
+  return serial ? serial->tx_write_errors() : 0;
+}
+
 ProFirmwareInfo ProProtocolObject::firmware_info() {
   std::lock_guard<std::mutex> lock(robotstatus_mutex_);
   ProFirmwareInfo info = fw_;

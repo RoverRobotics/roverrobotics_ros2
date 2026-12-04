@@ -899,7 +899,7 @@ The Rover Pro publishes one ``/diagnostics`` status per area, named ``rover_pro:
 
 | Status | Covers |
 | --- | --- |
-| ``link`` | Serial link lost, port missing, bad frames, another program on the port |
+| ``link`` | Serial link lost, port missing, bad frames, another program on the port, frames the computer could not send (``tx_dropped_frames``, ``tx_write_errors``: WARN while any were dropped in the last ``diag_poll_window_s``) |
 | ``board`` | Board starting up or not ready, unexpected board resets, clock jumps |
 | ``firmware`` | Unknown build, settings table problems, a ``pro_config.yaml`` value the board refused |
 | ``controller`` | Requested control mode not active, open loop in use, Nav2 driving in open loop |

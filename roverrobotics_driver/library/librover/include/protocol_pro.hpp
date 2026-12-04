@@ -819,6 +819,11 @@ class RoverRobotics::ProProtocolObject
    * hang-up (reopened every 0.5 s), 1 open; and how often it was lost */
   int port_open();
   unsigned long port_losses();
+  /* frames the serial port did not send while it was open (output buffer
+   * full for 20 ms, or the write failed), and of those the failed writes;
+   * totals since start, 0 when not a serial link */
+  unsigned long tx_dropped_frames();
+  unsigned long tx_write_errors();
   /*
    * FW 20004+ (reg 100). Everything below answers from cached state or waits
    * for the poll thread; none of it writes to the port from the caller's

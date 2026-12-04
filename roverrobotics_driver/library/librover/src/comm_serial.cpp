@@ -94,30 +94,49 @@ void CommSerial::close_port() {
   }
 }
 
-void CommSerial::write_to_device(std::vector<uint8_t> msg) {
-  std::lock_guard<std::mutex> lock(serial_write_mutex_);
-  const int fd = serial_port_;
-  if (fd < 0) return;
-  // never blocks: the fd is O_NONBLOCK and a full output buffer gets at most
-  // WRITE_WAIT_MS_ in total, after which the rest of the message is dropped
+SerialWriteResult serial_write_all(int fd, const uint8_t *data, size_t len, int wait_ms) {
   const auto deadline = std::chrono::steady_clock::now() +
-                        std::chrono::milliseconds(WRITE_WAIT_MS_);
+                        std::chrono::milliseconds(wait_ms);
   size_t done = 0;
-  while (done < msg.size()) {
-    ssize_t n = write(fd, msg.data() + done, msg.size() - done);
+  while (done < len) {
+    ssize_t n = write(fd, data + done, len - done);
     if (n > 0) {
       done += n;
       continue;
     }
     if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return;
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return SerialWriteResult::ERROR;
     const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
                           deadline - std::chrono::steady_clock::now())
                           .count();
-    if (left <= 0) return;
+    if (left <= 0) return SerialWriteResult::TIMEOUT;
     struct pollfd pfd = {fd, POLLOUT, 0};
-    if (poll(&pfd, 1, static_cast<int>(left)) <= 0) return;
-    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return;
+    const int ready = poll(&pfd, 1, static_cast<int>(left));
+    if (ready == 0) return SerialWriteResult::TIMEOUT;
+    if (ready < 0) return SerialWriteResult::ERROR;
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return SerialWriteResult::ERROR;
+  }
+  return SerialWriteResult::OK;
+}
+
+void CommSerial::write_to_device(std::vector<uint8_t> msg) {
+  std::lock_guard<std::mutex> lock(serial_write_mutex_);
+  const int fd = serial_port_;
+  // port closed after a hang-up: not counted here (port_open() / port_losses())
+  if (fd < 0) return;
+  // never blocks: the fd is O_NONBLOCK and a full output buffer gets at most
+  // WRITE_WAIT_MS_ in total, after which the rest of the message is dropped
+  // and counted
+  switch (serial_write_all(fd, msg.data(), msg.size(), WRITE_WAIT_MS_)) {
+    case SerialWriteResult::OK:
+      break;
+    case SerialWriteResult::ERROR:
+      tx_write_errors_++;
+      tx_dropped_++;
+      break;
+    case SerialWriteResult::TIMEOUT:
+      tx_dropped_++;
+      break;
   }
 }
 

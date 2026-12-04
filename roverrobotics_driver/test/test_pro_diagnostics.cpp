@@ -243,6 +243,57 @@ TEST(ProDiagnostics, Row03BadFramesRate) {
   EXPECT_EQ(es["link"].level, OK) << es["link"].message;
 }
 
+TEST(ProDiagnostics, Row03bDroppedSerialFrames) {
+  ProDiagnostics d;  // default window 5 s
+  ProDiagInput in = healthy();
+  Entries es = run(d, in);
+  EXPECT_EQ(es["link"].level, OK) << es["link"].message;
+  EXPECT_EQ(val(es["link"], "tx_dropped_frames"), "0");
+  EXPECT_EQ(val(es["link"], "tx_write_errors"), "0");
+  EXPECT_EQ(val(es["link"], "tx_last_drop_s_ago"), "");
+  // 4 frames dropped (full output buffer) between two updates: WARN with the total
+  in.now_s = 100.5;
+  in.tx_dropped = 4;
+  es = run(d, in);
+  EXPECT_STATUS(es["link"], WARN, "serial frames dropped in the last 5 s (4 in total, 0 failed writes)");
+  EXPECT_STATUS(es["link"], WARN, "output buffer stayed full");
+  EXPECT_FALSE(val(es["link"], "action").empty());
+  EXPECT_EQ(val(es["link"], "tx_dropped_frames"), "4");
+  EXPECT_EQ(val(es["link"], "tx_last_drop_s_ago"), "0.0");
+  // no new drop: still WARN inside the window, OK after it; the total stays shown
+  in.now_s = 104.0;
+  es = run(d, in);
+  EXPECT_EQ(es["link"].level, WARN) << es["link"].message;
+  EXPECT_EQ(val(es["link"], "tx_last_drop_s_ago"), "3.5");
+  in.now_s = 106.0;
+  es = run(d, in);
+  EXPECT_EQ(es["link"].level, OK) << es["link"].message;
+  EXPECT_EQ(val(es["link"], "tx_dropped_frames"), "4");
+  // a failed write is named as such
+  in.now_s = 107.0;
+  in.tx_dropped = 5;
+  in.tx_write_errors = 1;
+  es = run(d, in);
+  EXPECT_STATUS(es["link"], WARN, "(5 in total, 1 failed writes): writing to the port failed");
+  EXPECT_EQ(val(es["link"], "tx_write_errors"), "1");
+  // drops already counted before the first update still show as recent
+  ProDiagnostics d2;
+  in = healthy();
+  in.tx_dropped = 2;
+  es = run(d2, in);
+  EXPECT_STATUS(es["link"], WARN, "serial frames dropped");
+  // a new port object (counters back at 0) is not a drop
+  ProDiagnostics d3;
+  in = healthy();
+  in.tx_dropped = 7;
+  run(d3, in);
+  in.now_s = 110.0;
+  in.tx_dropped = 0;
+  es = run(d3, in);
+  EXPECT_EQ(es["link"].level, OK) << es["link"].message;
+  expect_actions(es);
+}
+
 TEST(ProDiagnostics, Row34SecondProgramOnThePort) {
   ProDiagInput in = healthy();
   in.port_users = {{1234, "python3", "python3 fw_tune.py --port /dev/rover-pro"}};
