@@ -174,6 +174,12 @@ struct ProHostFeedforward {
            kv_r != 0;
   }
 };
+/* accepted host feedforward ranges: kS as the firmware's KS (0..3000), kV 0..20000 */
+constexpr double PRO_HOST_KS_MAX = 3000.0;
+constexpr double PRO_HOST_KV_MAX = 20000.0;
+/* true if value is usable for host_ff.<field> ("ks_l" .. "kv_r"); false for an
+ * unknown field, a non-finite or a negative value or one above the range */
+bool pro_host_ff_value_ok(const std::string &field, double value);
 /* the 8-bit motor byte for an offset from neutral (125), clamped to 0..250 in
  * floating point first; a non-finite offset gives neutral */
 int pro_motor_byte(double offset);

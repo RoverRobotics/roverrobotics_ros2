@@ -4595,6 +4595,52 @@ TEST(ProMotorBytePty, HugeDriveCommandsKeepTheirSign) {
   EXPECT_EQ(f.back().r, 250);
 }
 
+// ---- host feedforward and PID gains: a bad value never reaches the bytes ----
+
+TEST(ProHostFeedforward, ValueRanges) {
+  using RoverRobotics::pro_host_ff_value_ok;
+  EXPECT_TRUE(pro_host_ff_value_ok("ks_l", 0));
+  EXPECT_TRUE(pro_host_ff_value_ok("ks_r_rev", 640));
+  EXPECT_TRUE(pro_host_ff_value_ok("ks_l_rev", 3000));
+  EXPECT_FALSE(pro_host_ff_value_ok("ks_l", 3001)) << "above the firmware's KS range";
+  EXPECT_FALSE(pro_host_ff_value_ok("ks_r", 20000));
+  EXPECT_FALSE(pro_host_ff_value_ok("ks_l", -640)) << "a sign typo";
+  EXPECT_FALSE(pro_host_ff_value_ok("ks_l", std::numeric_limits<double>::quiet_NaN()));
+  EXPECT_FALSE(pro_host_ff_value_ok("kv_l", std::numeric_limits<double>::infinity()));
+  EXPECT_TRUE(pro_host_ff_value_ok("kv_r", 20000));
+  EXPECT_FALSE(pro_host_ff_value_ok("kv_r", 20001));
+  EXPECT_FALSE(pro_host_ff_value_ok("kv_l", -1));
+  EXPECT_FALSE(pro_host_ff_value_ok("kx_l", 1)) << "unknown field";
+}
+
+TEST(ProHostFeedforwardPty, BadValuesNeverReverseAForwardCommand) {
+  struct Case {
+    double ks;
+    double cmd;
+  };
+  for (const Case c : {Case{std::numeric_limits<double>::quiet_NaN(), 0.5}, Case{-640, 0.2},
+                       Case{20000, 0.2}}) {
+    FakeBoard board;
+    auto pro = std::make_unique<ProProtocolObject>(board.device(), "serial",
+                                                   Control::INDEPENDENT_WHEEL,
+                                                   Control::pid_gains{0, 0, 0});
+    RoverRobotics::ProHostFeedforward ff;
+    ff.ks_l = c.ks;
+    pro->set_host_feedforward(ff);
+    drive(*pro, 0.0, 0.0, 0.0, 300ms);
+    const int l = newest_byte(board, *pro, c.cmd, 0.0, 0.0, 'l');
+    // the bad kS is not used: the legacy 50 bytes per m/s
+    EXPECT_EQ(l, 125 + static_cast<int>(std::lround(50 * c.cmd))) << "kS " << c.ks;
+  }
+}
+
+TEST(ProHostFeedforwardPty, NanPidGainIsNeutralNotReverse) {
+  FakeBoard board;
+  auto pro = make_pro_host(board, std::numeric_limits<double>::quiet_NaN(), 0.0);
+  drive(*pro, 0.0, 0.0, 0.0, 300ms);
+  EXPECT_GE(newest_byte(board, *pro, 0.5, 0.0, 0.0, 'l'), 125);
+}
+
 // ---- protection limits after a factory reset ----
 
 namespace {
