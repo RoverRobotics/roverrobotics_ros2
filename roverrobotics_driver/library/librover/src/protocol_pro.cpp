@@ -379,6 +379,18 @@ const char *pro_control_mode_name(ProControlMode mode) {
   }
 }
 
+int pro_motor_byte(double offset) {
+  // clamp before the int conversion: a double outside the int range (or NaN)
+  // converts to INT_MIN, which would clamp to full power the other way
+  if (!std::isfinite(offset)) return 125;
+  return static_cast<int>(std::lround(std::clamp(offset + 125.0, 0.0, 250.0)));
+}
+
+double pro_flipper_command(double angular_y) {
+  if (!std::isfinite(angular_y)) return 0.0;
+  return std::clamp(angular_y, -PRO_FLIPPER_COMMAND_MAX, PRO_FLIPPER_COMMAND_MAX);
+}
+
 ProBoardInfo::ProBoardInfo() {
   value.fill(-1);
   target.fill(-1);
@@ -947,9 +959,7 @@ void ProProtocolObject::motors_control_loop(int sleeptime) {
     host_driving_ = true;
     host_rpm_fresh_ = rpm_fresh;
     // clamp, never wrap: a wrapped byte reverses the flipper at full power
-    int flipper_byte = std::max(
-        MOTOR_MIN_,
-        std::min(MOTOR_MAX_, int(round(flipper + MOTOR_NEUTRAL_))));
+    int flipper_byte = pro_motor_byte(flipper);
     // reversal gate: neutral first, so the flipper stops instead of running on
     const int flipper_sign =
         flipper_byte > MOTOR_NEUTRAL_ ? 1 : (flipper_byte < MOTOR_NEUTRAL_ ? -1 : 0);
@@ -1038,8 +1048,7 @@ int ProProtocolObject::host_side_byte(int side, double cmd_vel, double measured_
     dither_carry_[side] = 0.0;
     dither_sign_[side] = 0;
   }
-  const int byte = static_cast<int>(c.boundMotorSpeed(
-      int(round(offset + MOTOR_NEUTRAL_)), MOTOR_MAX_, MOTOR_MIN_));
+  const int byte = pro_motor_byte(offset);
   // anti-windup: a saturated byte keeps no integration that pushes further
   if (closed_loop_ && rpm_fresh) {
     const double err = cmd_vel - measured_vel;

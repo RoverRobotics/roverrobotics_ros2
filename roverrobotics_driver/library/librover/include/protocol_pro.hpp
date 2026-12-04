@@ -174,6 +174,13 @@ struct ProHostFeedforward {
            kv_r != 0;
   }
 };
+/* the 8-bit motor byte for an offset from neutral (125), clamped to 0..250 in
+ * floating point first; a non-finite offset gives neutral */
+int pro_motor_byte(double offset);
+/* the flipper command (cmd_vel angular.y, bytes from neutral) the driver
+ * passes on: clamped to +-125, non-finite = 0 */
+double pro_flipper_command(double angular_y);
+constexpr double PRO_FLIPPER_COMMAND_MAX = 125.0;
 
 /*
  * One controller record for every mode, so runs in different modes compare

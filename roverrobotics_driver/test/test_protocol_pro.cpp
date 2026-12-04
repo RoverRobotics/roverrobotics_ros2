@@ -4528,6 +4528,73 @@ TEST(ProDiagnosticsPty, DroppedFramesReachTheLinkStatus) {
   cmd.join();
   board.stall(false);
 }
+
+// ---- motor bytes: clamped in floating point, never through an int overflow ----
+
+namespace {
+// the newest left/right/flipper byte after holding a command for a while
+int newest_byte(FakeBoard &board, ProProtocolObject &pro, double lin, double ang, double flip,
+                char which) {
+  drive(pro, lin, ang, flip, 300ms);
+  board.clear();
+  drive(pro, lin, ang, flip, 150ms);
+  const auto f = board.frames();
+  if (f.empty()) return -1;
+  return which == 'f' ? f.back().f : which == 'l' ? f.back().l : f.back().r;
+}
+}  // namespace
+
+TEST(ProMotorByte, ClampsBeforeTheIntConversion) {
+  using RoverRobotics::pro_motor_byte;
+  EXPECT_EQ(pro_motor_byte(0.0), 125);
+  EXPECT_EQ(pro_motor_byte(10.4), 135);
+  EXPECT_EQ(pro_motor_byte(-10.6), 114);
+  EXPECT_EQ(pro_motor_byte(125.0), 250);
+  EXPECT_EQ(pro_motor_byte(-125.0), 0);
+  // past the int range: the sign is kept
+  EXPECT_EQ(pro_motor_byte(3e9), 250);
+  EXPECT_EQ(pro_motor_byte(1e300), 250);
+  EXPECT_EQ(pro_motor_byte(-3e9), 0);
+  EXPECT_EQ(pro_motor_byte(std::numeric_limits<double>::quiet_NaN()), 125);
+  EXPECT_EQ(pro_motor_byte(std::numeric_limits<double>::infinity()), 125);
+  EXPECT_EQ(pro_motor_byte(-std::numeric_limits<double>::infinity()), 125);
+}
+
+TEST(ProMotorByte, FlipperCommandIsClampedAndFinite) {
+  using RoverRobotics::pro_flipper_command;
+  EXPECT_EQ(pro_flipper_command(30.0), 30.0);
+  EXPECT_EQ(pro_flipper_command(-30.0), -30.0);
+  EXPECT_EQ(pro_flipper_command(1e10), 125.0);
+  EXPECT_EQ(pro_flipper_command(-1e10), -125.0);
+  EXPECT_EQ(pro_flipper_command(std::numeric_limits<double>::quiet_NaN()), 0.0);
+  EXPECT_EQ(pro_flipper_command(std::numeric_limits<double>::infinity()), 0.0);
+}
+
+TEST(ProMotorBytePty, HugeFlipperOffsetKeepsItsSign) {
+  FakeBoard board;
+  auto pro = make_pro(board);
+  drive(*pro, 0.0, 0.0, 0.0, 300ms);
+  EXPECT_EQ(newest_byte(board, *pro, 0.0, 0.0, 2e9, 'f'), 250);
+  EXPECT_EQ(newest_byte(board, *pro, 0.0, 0.0, 3e9, 'f'), 250) << "past INT_MAX";
+  EXPECT_EQ(newest_byte(board, *pro, 0.0, 0.0, 1e10, 'f'), 250);
+}
+
+TEST(ProMotorBytePty, HugeDriveCommandsKeepTheirSign) {
+  FakeBoard board;
+  auto pro = make_pro(board);
+  drive(*pro, 0.0, 0.0, 0.0, 300ms);
+  // the library alone: no node ramp, no ceiling, no side ramp
+  EXPECT_EQ(newest_byte(board, *pro, 1e12, 0.0, 0.0, 'l'), 250);
+  drive(*pro, 0.0, 0.0, 0.0, 300ms);
+  drive(*pro, 0.0, 1e12, 0.0, 300ms);
+  board.clear();
+  drive(*pro, 0.0, 1e12, 0.0, 150ms);
+  const auto f = board.frames();
+  ASSERT_FALSE(f.empty());
+  EXPECT_EQ(f.back().l, 0) << "a spin, not a full reverse";
+  EXPECT_EQ(f.back().r, 250);
+}
+
 // ---- protection limits after a factory reset ----
 
 namespace {
