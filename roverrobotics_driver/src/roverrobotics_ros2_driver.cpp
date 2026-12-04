@@ -2033,16 +2033,19 @@ void RobotDriver::setup_pro_fw_params() {
         const ProFwResult r = p->fw_factory_reset();
         response->success = r.ok;
         response->message = r.message;
-        /* the fw.* parameters follow what the board now holds */
-        const ProBoardInfo board = p->board_info();
-        updating_fw_params_ = true;
-        for (int id = 0; id < board.param_count; id++) {
-          if (board.value[id] < 0) continue;
-          if (PRO_FW_PARAMS[id].protection && !allow_firmware_protection_params_) continue;
-          set_parameter(rclcpp::Parameter(pro_fw_param_ros_name(id),
-                                          static_cast<int64_t>(board.value[id])));
+        /* the fw.* parameters follow what the board now holds; a refused reset
+         * changed nothing, so they keep the driver's targets */
+        if (r.ok) {
+          const ProBoardInfo board = p->board_info();
+          updating_fw_params_ = true;
+          for (int id = 0; id < board.param_count; id++) {
+            if (board.value[id] < 0) continue;
+            if (PRO_FW_PARAMS[id].protection && !allow_firmware_protection_params_) continue;
+            set_parameter(rclcpp::Parameter(pro_fw_param_ros_name(id),
+                                            static_cast<int64_t>(board.value[id])));
+          }
+          updating_fw_params_ = false;
         }
-        updating_fw_params_ = false;
         if (r.ok) {
           RCLCPP_WARN(get_logger(), "factory_reset_firmware_params: %s; fw.* now hold "
                                     "the defaults until the next restart", r.message.c_str());
