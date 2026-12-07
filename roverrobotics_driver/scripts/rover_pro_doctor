@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""rover_pro_doctor: one-screen summary of the Rover Pro /diagnostics.
+
+    ros2 run roverrobotics_driver rover_pro_doctor            # listen (<= 5 s), print, exit
+    ros2 run roverrobotics_driver rover_pro_doctor --watch    # refresh every second
+    ros2 run roverrobotics_driver rover_pro_doctor --all      # every key value too
+
+Reads the driver's "rover_pro: <subsystem>" statuses (link, board, firmware,
+controller, drive_left, drive_right, flipper, battery, thermal, safety, teleop,
+odometry, polling), prints the worst first with what to check ("action" key),
+and a few key values per status. Exit code: 0 all OK, 1 a WARN, 2 an ERROR,
+3 STALE or no data.
+"""
+import argparse
+import os
+import shutil
+import sys
+import textwrap
+import time
+
+PREFIX = 'rover_pro: '
+NAMES = ['link', 'board', 'firmware', 'controller', 'drive_left', 'drive_right', 'flipper',
+         'battery', 'thermal', 'safety', 'teleop', 'odometry', 'polling']
+LEVELS = {0: 'OK', 1: 'WARN', 2: 'ERROR', 3: 'STALE'}
+COLORS = {0: '\033[32m', 1: '\033[33m', 2: '\033[31m', 3: '\033[35m'}
+RESET = '\033[0m'
+# the values worth one line per status, in this order (missing ones are skipped)
+HIGHLIGHTS = {
+    'link': ['device', 'link_age_ms', 'rx_valid_per_s', 'rx_bad_per_s', 'port_losses', 'tx_dropped_frames',
+             'other_port_users'],
+    'board': ['board_phase', 'loop_hz', 'abnormal_resets', 'last_trap', 'clock_jumps'],
+    'firmware': ['build_no', 'version', 'param_layout', 'param_status_bits'],
+    'controller': ['control_mode', 'control_mode_active', 'control_mode_source', 'loop_faults_live_bits',
+                   'nav2_publishers'],
+    'drive_left': ['commanded_mps', 'measured_mps', 'current_raw', 'effort_duty'],
+    'drive_right': ['commanded_mps', 'measured_mps', 'current_raw', 'effort_duty'],
+    'flipper': ['angle_deg', 'pot1', 'pot2', 'command_offset', 'offset_deg'],
+    'battery': ['percentage_source', 'soc_a_pct', 'soc_b_pct', 'soc_raw', 'oc_backoff_state',
+                'oc_trips_since_board_start', 'battery_a_smbus_errors'],
+    'thermal': ['temperature_1_c', 'temperature_2_c', 'fan_duty_pct', 'fan_commanded_pct',
+                'i2c2_bus_stuck'],
+    'safety': ['soft_estop', 'awaiting_release', 'motion_blocked_by', 'cmd_age_ms'],
+    'teleop': ['joy_publishers', 'joystick_devices', 'pad_battery_pct'],
+    'odometry': ['publish_hz', 'rpm_age_ms', 'stale_rpm_skips'],
+    'polling': ['frame_hz', 'poll_rpm_hz', 'poll_rpm_target_hz', 'poll_flipper_hz', 'poll_telemetry_hz'],
+}
+
+
+def level_of(status):
+    lvl = status.level
+    if isinstance(lvl, (bytes, bytearray)):
+        lvl = lvl[0] if lvl else 0
+    return int(lvl)
+
+
+def values_of(status):
+    return {kv.key: kv.value for kv in status.values}
+
+
+def short(name):
+    return name[len(PREFIX):] if name.startswith(PREFIX) else name
+
+
+def summarize(statuses, age_s=None, show_all=False, color=False, width=100):
+    """statuses: {full name: DiagnosticStatus-like}. Returns (lines, worst level)."""
+    lines = []
+    paint = (lambda lvl, text: COLORS.get(lvl, '') + text + RESET) if color else (lambda lvl, text: text)
+    mine = {short(n): s for n, s in statuses.items() if n.startswith(PREFIX)}
+    if not mine:
+        lines.append('no "rover_pro: *" statuses on /diagnostics: is the driver running with '
+                     'robot_type pro, on the same ROS_DOMAIN_ID?')
+        return lines, 3
+    missing = [n for n in NAMES if n not in mine]
+    order = {n: i for i, n in enumerate(NAMES)}
+    ranked = sorted(mine.items(), key=lambda kv: (-level_of(kv[1]), order.get(kv[0], 99), kv[0]))
+    worst = max([level_of(s) for s in mine.values()] + ([3] if missing else []))
+    counts = {lvl: sum(1 for s in mine.values() if level_of(s) == lvl) for lvl in LEVELS}
+    hw = next((s.hardware_id for s in mine.values() if s.hardware_id), '?')
+    head = (f'Rover Pro {hw}: {LEVELS[worst]}  '
+            f'({counts[2]} error, {counts[1]} warn, {counts[3]} stale, {counts[0]} ok'
+            + (f', {len(missing)} missing' if missing else '') + ')')
+    if age_s is not None:
+        head += f'  [newest {age_s:.1f} s ago]'
+    lines.append(paint(worst, head))
+    lines.append('-' * min(width, 100))
+    indent = ' ' * 19
+    for name, s in ranked:
+        lvl = level_of(s)
+        tag = paint(lvl, f'{LEVELS.get(lvl, lvl):<5}')
+        body = textwrap.wrap(s.message or '-', max(30, width - 19)) or ['-']
+        lines.append(f'{tag} {name:<12} {body[0]}')
+        for more in body[1:]:
+            lines.append(indent + more)
+        vals = values_of(s)
+        action = vals.get('action', '')
+        if lvl != 0 and action:
+            for i, a in enumerate(textwrap.wrap(action, max(30, width - 22))):
+                lines.append(indent + ('-> ' if i == 0 else '   ') + a)
+        keys = list(vals) if show_all else HIGHLIGHTS.get(name, [])
+        shown = [f'{k}={vals[k]}' for k in keys if k != 'action' and vals.get(k, '') != '']
+        if shown:
+            for i, chunk in enumerate(textwrap.wrap('  '.join(shown), max(30, width - 19))):
+                lines.append(indent + chunk)
+    for n in missing:
+        lines.append(f'{paint(3, "MISS ")} {n:<12} not published (older driver, or not a Rover Pro?)')
+    return lines, worst
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='One-screen summary of the Rover Pro /diagnostics.')
+    parser.add_argument('--topic', default='/diagnostics')
+    parser.add_argument('--wait', type=float, default=5.0,
+                        help='seconds to listen at most (default 5; stops once every status is in)')
+    parser.add_argument('--watch', action='store_true', help='refresh every second until Ctrl-C')
+    parser.add_argument('--all', action='store_true', help='print every key value')
+    parser.add_argument('--no-color', action='store_true')
+    args = parser.parse_args(argv)
+
+    import rclpy
+    from rclpy.node import Node
+    from diagnostic_msgs.msg import DiagnosticArray
+
+    rclpy.init(args=None)
+    node = Node('rover_pro_doctor')
+    latest = {}
+    stamp = {'t': None}
+
+    def on_array(msg):
+        for s in msg.status:
+            if s.name.startswith(PREFIX):
+                latest[s.name] = s
+                stamp['t'] = time.monotonic()
+
+    node.create_subscription(DiagnosticArray, args.topic, on_array, 50)
+    color = sys.stdout.isatty() and not args.no_color
+    worst = 3
+    try:
+        end = time.monotonic() + args.wait
+        # the split statuses arrive in one array; stop early once all are in
+        while time.monotonic() < end and not (len(latest) >= len(NAMES) and not args.watch):
+            rclpy.spin_once(node, timeout_sec=0.1)
+        while True:
+            width = shutil.get_terminal_size((100, 40)).columns
+            age = None if stamp['t'] is None else time.monotonic() - stamp['t']
+            lines, worst = summarize(latest, age, args.all, color, width)
+            if args.watch:
+                sys.stdout.write('\033[2J\033[H')
+            print('\n'.join(lines))
+            if not args.watch:
+                break
+            sys.stdout.flush()
+            t = time.monotonic() + 1.0
+            while time.monotonic() < t:
+                rclpy.spin_once(node, timeout_sec=0.1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    return worst
+
+
+if __name__ == '__main__':
+    sys.exit(main())

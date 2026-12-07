@@ -3,12 +3,16 @@
 #include <tf2/LinearMath/Quaternion.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 
 
 #include "protocol_pro.hpp"
+#include "pro_monitors.hpp"
+#include "pro_diagnostics.hpp"
+#include "command_holds.hpp"
 #include "protocol_zero_2.hpp"
 #include "protocol_mini_2wd_serial.hpp"
 #include "differential_robot.hpp"
@@ -36,6 +40,7 @@ namespace rover_rolling_mean = rcppmath;
 #include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_msgs/msg/empty.hpp"
+#include "std_srvs/srv/trigger.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/transform_broadcaster.h"
 
@@ -49,6 +54,7 @@ namespace RoverRobotics {
 class RobotDriver : public rclcpp::Node {
  public:
   RobotDriver();
+  ~RobotDriver() override;
 
  private:
   // Default Values
@@ -73,6 +79,11 @@ class RobotDriver : public rclcpp::Node {
   const std::string CONTROL_MODE_DEFAULT_ = "INDEPENDENT_WHEEL";
   const float LINEAR_TOP_SPEED_DEFAULT_ = 0;   // 0 = no bound
   const float ANGULAR_TOP_SPEED_DEFAULT_ = 0;  // 0 = no bound
+  /* Rover Pro: 2.5 m/s is the published top speed and also where the motor
+   * byte saturates (125 + 2.5 * 50 = 250), so linear_top_speed is capped here */
+  const double PRO_MAX_LINEAR_SPEED_ = 2.5;
+  const double PRO_DEFAULT_ANGULAR_TOP_SPEED_ = 4.84;  // the pad's ceiling
+  const double VELOCITY_PERIOD_S_ = 0.05;  // velocity_timer_
   const bool PUB_ODOM_TF_DEFAULT_ = false;
   const float GEAR_RATIO_DEFAULT_ = 1;
   const float MOTOR_POLE_PAIRS_DEFAULT_ = 15;
@@ -154,6 +165,119 @@ class RobotDriver : public rclcpp::Node {
       serial_number_publisher_;  // latched, published once at startup
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr
       estop_status_publisher_;  // latched, true while the estop is engaged
+  /* Rover Pro firmware identification (see ProFirmwareInfo) */
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr
+      firmware_info_publisher_;  // latched, on resolve and on change
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr get_robot_info_service_;
+  rclcpp::TimerBase::SharedPtr firmware_timer_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr
+      firmware_param_guard_;
+  bool allow_unknown_firmware_ = false;
+  bool updating_firmware_param_ = false;
+  bool have_resolved_firmware_ = false;
+  bool firmware_overdue_logged_ = false;
+  unsigned long firmware_generation_seen_ = 0;
+  unsigned long firmware_changes_seen_ = 0;
+  ProFirmwareInfo last_firmware_;
+  std::string poll_plan_logged_;  // the last poll plan written to the log
+  unsigned long odom_stale_rpm_skips_ = 0;  // odometry ticks with an old RPM
+  unsigned int odom_stale_rpm_run_ = 0;     // ... in a row
+  /* FW 20004+: parameter bridge, firmware closed loop, telemetry */
+  ProControlMode pro_control_mode_ = PRO_OPEN_LOOP;
+  bool pro_control_mode_auto_ = false;  // control_mode auto (by firmware layout)
+  bool allow_firmware_param_save_ = false;
+  bool allow_firmware_protection_params_ = false;
+  ProHostFeedforward host_ff_;
+  double host_pid_[3] = {0, 0, 0};  // motor_control_p/i/d_gain
+  bool updating_fw_params_ = false;  // the driver is setting fw.* itself
+  bool fw_ranges_from_board_ = false;
+  std::array<long, PRO_FW_PARAM_COUNT> fw_declared_min_{};
+  std::array<long, PRO_FW_PARAM_COUNT> fw_declared_max_{};
+  unsigned long board_ready_seen_ = 0;
+  unsigned long board_gate_closures_seen_ = 0;  // ProBoardInfo::gate_closures
+  bool board_was_ready_ = false;
+  std::string board_reason_logged_;
+  std::string board_sync_error_logged_;
+  std::string board_mode_error_logged_;
+  std::string board_mode_source_logged_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr save_fw_params_service_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr factory_reset_fw_params_service_;
+  rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr
+      controller_state_publisher_;  // ~/controller_state, layout in the .cpp
+  rclcpp::TimerBase::SharedPtr controller_state_timer_;
+  rclcpp::TimerBase::SharedPtr controller_diagnostics_timer_;
+  const double CONTROLLER_STATE_HZ_ = 20.0;
+  const double CONTROLLER_DIAGNOSTICS_HZ_ = 1.0;
+  /* firmware_closed_loop | host_closed_loop | open_loop, plus the legacy
+   * OPEN_LOOP / INDEPENDENT_WHEEL / closed_loop / TRACTION_CONTROL names */
+  static bool parse_pro_control_mode(const std::string &name, ProControlMode &mode);
+  void setup_pro_fw_params();
+  void setup_fw_layout_params(const std::map<std::string, rclcpp::ParameterValue> &given,
+                              const std::array<long, PRO_FW_PARAM_COUNT> &default_012e,
+                              const std::array<long, PRO_FW_PARAM_COUNT> &default_0130);
+  void reflect_fw_targets(const ProBoardInfo &b);
+  static std::string fw_profile_text(const rclcpp::ParameterValue &v);
+  bool fw_reflect_pending_ = false;  // fw.* to be set from the board's targets
+  void declare_fw_param(int id, long value, long lo, long hi, bool redeclare);
+  rcl_interfaces::msg::SetParametersResult on_pro_parameters(
+      const std::vector<rclcpp::Parameter> &params);
+  void board_tick(ProProtocolObject *pro);
+  void publish_controller_state();
+  void publish_controller_diagnostics();
+  ProProtocolObject *pro_robot();
+  /* Rover Pro open-loop honesty: tracking/stall monitor (every mode, report
+   * only unless stall_action is "stop"), open-loop kS, Nav2 guard */
+  ProTrackingMonitor tracking_monitor_;
+  rclcpp::TimerBase::SharedPtr monitor_timer_;
+  rclcpp::TimerBase::SharedPtr nav2_timer_;
+  const double MONITOR_HZ_ = 20.0;
+  bool stall_stop_ = false;      // stall_action "stop"
+  bool open_loop_ff_ = false;    // open_loop_ff
+  std::vector<std::string> nav2_node_patterns_;
+  std::vector<std::string> nav2_check_topics_;
+  std::vector<std::string> nav2_publishers_;  // matching publishers, last check
+  std::string nav2_warned_;                   // the set last logged
+  double monitor_logged_s_[2][2] = {{-1e9, -1e9}, {-1e9, -1e9}};  // [kind][side]
+  const double MONITOR_LOG_PERIOD_S_ = 5.0;
+  /* FW 20007 (reg 100 bits 9/10): fan chip, battery-trip back-off, I2C2 jobs;
+   * each its own /diagnostics status at 1 Hz */
+  ProThermalMonitor thermal_monitor_;
+  ProBatteryTripMonitor battery_trip_monitor_;
+  ProI2c2Monitor i2c2_monitor_;
+  /* BatteryState.percentage: SMBus SOC when valid, else the reg 24 map */
+  ProBatterySoc battery_soc_;
+  /* regs 24/26 V per count (battery_volts_per_count_a/_b) */
+  ProBatteryCalibration battery_calibration_;
+  std::string battery_pct_source_;  // the source last logged
+  /* firmware_closed_loop bytes per m/s, 0 = 50 with fw.sp_scale as configured */
+  double pro_bytes_per_mps_ = 0.0;
+  bool param_migrated_logged_ = false;
+  void publish_board_20007_diagnostics(const ProBoardInfo &b,
+                                       diagnostic_msgs::msg::DiagnosticArray &array);
+  void setup_pro_monitors();
+  /* Rover Pro split /diagnostics ("rover_pro: link" ... "rover_pro: polling"),
+   * see pro_diagnostics.hpp; the legacy "roverrobotics_driver: drivetrain" /
+   * "firmware controller" / thermal / battery protection / i2c2 statuses stay
+   * while diagnostics_legacy is true */
+  ProDiagnostics pro_diag_;
+  rclcpp::TimerBase::SharedPtr pro_diag_timer_;
+  bool diagnostics_legacy_ = true;
+  double pro_diag_port_check_s_ = 5.0;
+  double pro_diag_port_checked_s_ = -1e9;
+  std::vector<ProPortUser> pro_port_users_;
+  bool pro_port_users_checked_ = false;
+  double pro_diag_teleop_checked_s_ = -1e9;
+  ProTeleopInfo pro_teleop_;
+  unsigned long odom_published_ = 0;
+  void setup_pro_diagnostics();
+  void publish_pro_diagnostics();
+  void monitor_tick();
+  void nav2_tick();
+  /* the board runs open loop (resolved firmware) */
+  bool pro_open_loop_active();
+  void setup_pro_firmware_interface();
+  void firmware_tick();
+  void publish_firmware_info(const ProFirmwareInfo &info);
   std::unique_ptr<tf2_ros::TransformBroadcaster> odom_tf_pub; // Odom TF Broadcaster
 
   // Timepoint / Timer
@@ -228,16 +352,32 @@ class RobotDriver : public rclcpp::Node {
   double target_linear_velocity_  = 0.0;
   double last_linear_velocity_ = 0.0;
   double last_incoming_angular_z_ = 0.0;
+  /* Rover Pro flipper, cmd_vel angular.y; see velocity_event_callback() */
+  double target_flipper_ = 0.0;
+  double last_angular_velocity_ = 0.0;  // Rover Pro, after the ramp
+  /* Rover Pro: the board has stopped answering after having answered */
+  bool link_down_ = false;
+  /* Rover Pro: set by librover's link monitor thread (on_pro_link_change),
+   * so a link loss is logged and gated even while this executor is busy */
+  std::atomic<bool> pro_link_down_{false};
+  /* set by the link monitor on every loss, taken by the next control tick, so
+   * a loss shorter than the tick still closes the resume gate */
+  std::atomic<bool> pro_link_drop_seen_{false};
+  /* the resume gate (after a link loss or board restart: commands ignored
+   * until a zero one), the stall hold (stall_action "stop": until the command
+   * returns to 0) and the e-stop hold (until the control is centred); every
+   * one also clears after cmd_vel_timeout_sec without a command */
+  CommandHolds holds_;
+  rclcpp::Time link_reminder_time_{0, 0, RCL_STEADY_TIME};
+  void on_pro_link_change(bool up, long age_ms);
 
   double cmd_vel_timeout_sec_;
   double boot_grace_sec_;
   double estop_release_deadband_;
-  bool awaiting_release_ = false;
   bool first_data_seen_ = false;
   rclcpp::Time node_start_time_;
   /* steady clock so a wall-clock jump (NTP at boot) can't defeat the timeout */
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
-  rclcpp::Time last_cmd_time_;
   float rest_wheel_rpm_;
   float brake_band_duty_;
   float brake_band_rpm_;
@@ -254,6 +394,13 @@ class RobotDriver : public rclcpp::Node {
   bool ff_correction_release_;
   float max_linear_acceleration_;
   float max_angular_acceleration_;
+  double max_angular_deceleration_ = 0.0;  // Pro: rad/s^2 when a turn slows or reverses, 0 = unlimited
+  double turn_traction_factor_ = 0.61;  // Pro: real yaw / track-speed yaw (4WD 0.61, tracks ~0.98)
+  bool turn_compensation_ = false;      // Pro: divide angular.z by turn_traction_factor_
+  double max_turn_side_speed_ = 0.0;    // Pro: cap of the turning part per side, m/s (0 = off)
+  double turn_compensation_fade_speed_ = 0.0;  // Pro: compensation fades out by this |linear|, m/s
+  double side_accel_limit_ = 0.0;       // Pro: turn-first side ramp, m/s^2 (0 = off)
+  double side_decel_limit_ = 0.0;
   bool brake_momentum_carry_;
   rclcpp::TimerBase::SharedPtr watchdog_timer_;
 
