@@ -1775,6 +1775,11 @@ bool ProProtocolObject::firmware_motion_allowed() {
   return motion_ready();
 }
 
+unsigned long ProProtocolObject::motion_gate_closures() {
+  std::lock_guard<std::mutex> lock(robotstatus_mutex_);
+  return board_.gate_closures;
+}
+
 void ProProtocolObject::apply_register(uint8_t reg, int16_t b) {
   if (board_.applicable) {
     // FW 20004+: 0x8000 in regs 100.. can mean "not ready yet", so the
@@ -2421,6 +2426,9 @@ void ProProtocolObject::board_store(uint8_t reg, uint16_t value,
 
 void ProProtocolObject::board_set_phase(ProBoardInfo::Phase phase,
                                         const std::string &reason) {
+  if (board_.phase == ProBoardInfo::PHASE_READY && phase != ProBoardInfo::PHASE_READY) {
+    board_.gate_closures++;
+  }
   board_.phase = phase;
   board_.ready = phase == ProBoardInfo::PHASE_READY;
   board_.reason = reason;
@@ -2714,6 +2722,8 @@ void ProProtocolObject::board_reset() {
   next.mode_active = board_.mode_active;
   next.mode_source = board_.mode_source;
   next.ready_count = board_.ready_count;
+  next.gate_closures =
+      board_.gate_closures + (board_.phase == ProBoardInfo::PHASE_READY ? 1 : 0);
   next.writes_ok = board_.writes_ok;
   next.writes_failed = board_.writes_failed;
   next.saves = board_.saves;
