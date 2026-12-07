@@ -235,22 +235,22 @@ roverrobotics_driver:
       kp_lo: 0           # 1e-4 duty/ERPM at v_sched and below (0..10000), 0 = kp everywhere
       v_sched: 0         # ERPM, kp_lo up to it, kp from 2 x v_sched (0..10000)
       cl_flags: 3        # bit 0 slew-aware integration, bit 1 start without P (0..3);
-                         # 0 = the 20007 integration and start. FW 20009 (0..255, all
-                         # new bits OFF until the bench decides): 2 stick-slip hold +
-                         # break-away kick, 3 DIRO one-edge glitch filter, 4 thermal
-                         # derate, 5 battery soft limit (bat_ilim_pct), 6 voltage-
-                         # compensated feedforward, 7 Timer4 100 Hz loop. A value above
-                         # 3 is refused by a 20008-cl board (its bounds), so use
-                         # fw_layout_0130.cl_flags for a 20009-only value
+                         # 0 = the 20007 integration and start. FW 20009 (0..255) adds:
+                         # 2 stick-slip hold + break-away kick, 3 DIRO one-edge glitch
+                         # filter, 4 thermal derate, 5 battery soft limit (bat_ilim_pct),
+                         # 6 voltage-compensated feedforward, 7 Timer4 100 Hz loop.
+                         # 20008-cl and older keep 3 (bits 2 and 3 do not exist there,
+                         # a value above 3 is refused); FW 20009 gets 15 from
+                         # fw_layout_0130
       flip_ramp: 248     # FW 20009: duty/s open-loop flipper ramp (50..2000); 248 = before
       flipper_offset: -1 # FW 20006 only: degrees 0..359, -1 = leave the board's
                          # calibration (per chassis; the firmware writes flash at once)
     # Per-firmware replacements (start-up, read-only). On a board whose reg 102 layout
     # matches, each key here replaces the fw.* / fw_protection.* value of the same name;
     # every other layout keeps the value above. Keys: fw_layout_0117 (FW 20004..20006),
-    # fw_layout_0120 (FW 20007), fw_layout_012e (FW 20008-cl). Each value is checked
-    # against that firmware's own range at start (outside it: ERROR, not used), so no
-    # firmware is ever sent a value outside its bounds. The fw.* parameters then show
+    # fw_layout_0120 (FW 20007), fw_layout_012e (FW 20008-cl), fw_layout_0130 (FW 20009).
+    # Each value is checked against that firmware's own range at start (outside it:
+    # ERROR, not used), so no firmware is ever sent a value outside its bounds. The fw.* parameters then show
     # what the connected board gets (INFO log line). Keyed by layout, not build number,
     # because the layout is what decides which ids exist and what they mean.
     # Why it is needed: 20008-cl still applies MEAS_ALPHA after its new estimator
@@ -269,7 +269,7 @@ roverrobotics_driver:
     fw_layout_0130:
       tach_fault_u: 400  # FW 20009 default: a stuck wheel at low speed no longer latches
                          # a tach fault (ground runs 2026-12-02)
-      # cl_flags: 15     # after the bench: 3 + stick-slip (4) + DIRO glitch filter (8)
+      cl_flags: 15       # FW 20009 default: 3 + stick-slip hold (4) + DIRO glitch filter (8)
     # FW 20008-cl only: "configured" = fw.* with fw_layout_012e.*; "20007" = what a 20007
     # board gets (fw.* with fw_layout_0120.*: kp 150, meas_alpha 800) with est_edges,
     # ks_run_*, v_break, ka, kv_hi, kp_lo and cl_flags at 0, i.e. the 20007 controller on

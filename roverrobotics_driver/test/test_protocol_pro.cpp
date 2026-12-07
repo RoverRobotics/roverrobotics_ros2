@@ -4202,11 +4202,12 @@ FakeFirmware firmware_20009(int boot_ms = 0) {
   return fw;
 }
 
-// pro_config.yaml with the 20009 additions: fw_layout_0130 {tach_fault_u 400}
+// pro_config.yaml with the 20009 additions: fw_layout_0130 {tach_fault_u 400, cl_flags 15}
 void set_yaml_layout_values_20009(ProProtocolObject &pro) {
   set_yaml_layout_values(pro);
   auto l30 = no_layout_values();
   l30[15] = 400;
+  l30[45] = 15;
   pro.set_fw_param_layout_targets(0x0130, l30);
 }
 
@@ -4274,6 +4275,8 @@ TEST(ProFw20009, ConfiguredTargetsGet012eThen0130Values) {
   EXPECT_EQ(t30[8], 0);     // MEAS_ALPHA from fw_layout_012e
   EXPECT_EQ(t30[15], 400);  // TACH_FAULT_U from fw_layout_0130
   EXPECT_EQ(t2e[15], 150);  // a 20008-cl board keeps 150
+  EXPECT_EQ(t30[45], 15);   // CL_FLAGS from fw_layout_0130
+  EXPECT_EQ(t2e[45], 3);    // a 20008-cl board keeps 3 (bits 2/3 do not exist there)
   EXPECT_EQ(t2e[0], 250);
   // fw_profile 20007 on a 20009 board: every new feature off (CL_FLAGS 0)
   const auto p7 = pro->fw_param_configured_targets(0x0130, RoverRobotics::PRO_FW_PROFILE_20007);
@@ -4286,7 +4289,6 @@ TEST(ProFw20009, BoardSyncsNewValuesAndReadsTheTelemetry) {
   board.set_firmware(firmware_20009());
   auto pro = make_pro(board);
   auto t = yaml_targets();
-  t[45] = 15;    // CL_FLAGS: stick-slip + DIRO glitch filter
   t[46] = 300;   // FLIP_RAMP
   pro->set_fw_param_targets(t);
   set_yaml_layout_values_20009(*pro);
@@ -4562,6 +4564,9 @@ TEST(ProFw20009, A20008BoardGetsNoNewRegistersAndKeepsItsLimits) {
   EXPECT_FALSE(b.fw9.present);
   EXPECT_EQ(b.param_count, 46);
   EXPECT_EQ(board.param(15), 150);  // fw_layout_0130 does not apply
+  EXPECT_EQ(board.param(45), 3);    // nor its CL_FLAGS 15 (above the 20008 max)
+  EXPECT_TRUE(b.layout_error.empty()) << b.layout_error;
+  EXPECT_TRUE(b.sync_error.empty()) << b.sync_error;
   for (uint8_t reg : {101, 109, 131, 141, 157, 159, 249, 255}) EXPECT_EQ(board.requests(reg), 0) << int(reg);
   EXPECT_EQ(written_ids(board.frames()).count(46), 0u);
 }
