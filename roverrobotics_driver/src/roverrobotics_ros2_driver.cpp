@@ -724,6 +724,10 @@ void RobotDriver::setup_pro_firmware_interface() {
       "BuildNO (reg 40) of the identified firmware, 0 until identified. "
       "Read-only: the driver sets it.";
   declare_parameter("firmware_build", 0, descriptor, true);
+  descriptor.description =
+      "Version of the identified firmware (\"2.0.9\" for BuildNO 20009), empty "
+      "until identified. Read-only: the driver sets it.";
+  declare_parameter("firmware_version", std::string(), descriptor, true);
   /* declared before the set callback, which then only sees later changes */
   setup_pro_fw_params();
   setup_pro_monitors();
@@ -733,9 +737,10 @@ void RobotDriver::setup_pro_firmware_interface() {
         rcl_interfaces::msg::SetParametersResult result;
         result.successful = true;
         for (const auto &p : params) {
-          if (p.get_name() == "firmware_build" && !updating_firmware_param_) {
+          if ((p.get_name() == "firmware_build" || p.get_name() == "firmware_version") &&
+              !updating_firmware_param_) {
             result.successful = false;
-            result.reason = "firmware_build is read-only";
+            result.reason = p.get_name() + " is read-only";
           }
         }
         if (!result.successful) return result;
@@ -832,6 +837,7 @@ void RobotDriver::firmware_tick() {
     last_firmware_ = info;
     updating_firmware_param_ = true;
     set_parameter(rclcpp::Parameter("firmware_build", static_cast<int64_t>(info.build_no)));
+    set_parameter(rclcpp::Parameter("firmware_version", pro_firmware_version_param(info)));
     updating_firmware_param_ = false;
     publish_firmware_info(info);
     publish_robot_info();
