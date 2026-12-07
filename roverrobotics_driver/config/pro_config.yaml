@@ -381,8 +381,8 @@ joy_manager:
     max_ang_speed: 4.84
     start_lin_throttle: 0.66
     start_ang_throttle: 1.1
-    # Flipper on the right stick (angular.y). Not scaled by the D-pad turn throttle.
-    # Stick travel past the deadzone maps onto this raw effort band. 28-35 turns the
+    # Flipper on L2 / R2 (angular.y, see topics_pro.yaml). Not scaled by the D-pad turn throttle.
+    # Trigger travel past the deadzone maps onto this raw effort band. 28-35 turns the
     # flipper steadily on every chassis tested; 25-26 can stall at the heavy angle.
     # 55 matches the previous full-stick power.
     flipper_min_effort: 28.0
