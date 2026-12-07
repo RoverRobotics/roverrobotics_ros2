@@ -1332,7 +1332,7 @@ class ProDiagnostics {
     e.add("soft_limit", fw9_ok(f.bil) ? ((f.bil & (1 << 11)) ? ((f.bil & (1 << 12)) ? "limiting" : "armed") : "off") : "");
     e.add("soft_limit_cap_duty", fw9_ok(f.bil) && (f.bil & (1 << 11)) ? std::to_string(f.bil & 0x7FF) : "");
     e.add("soft_limit_engagements", fw9_num(f.bil_count));
-    // batch 3b: low-voltage derate, reg 131
+    // low-voltage derate, reg 131
     const bool lv = fw9_ok(f.lowv);
     e.add("lowv_derate", lv ? ((f.lowv & (1 << 10)) ? ((f.lowv & (1 << 11)) ? "derating" : "armed") : "off") : "");
     e.add("lowv_cap_duty", lv && (f.lowv & (1 << 10)) ? std::to_string(f.lowv & 0x3FF) : "");
@@ -1386,13 +1386,13 @@ class ProDiagnostics {
     e.add("fan_startup_retries", fw9_ok(f.fan_boot) ? std::to_string((f.fan_boot >> 8) & 0x07) : "");
     e.add("fan_late_burst", fw9_ok(f.fan_boot) ? ((f.fan_boot & ProFw20009::FB_LATE) ? "ran" : "not run") : "");
     e.add("fan_startup_wait_ms", fw9_ok(f.fan_boot) ? std::to_string(100 * ((f.fan_boot >> 12) & 0x07)) : "");
-    // batch 3b: fan rotation from the tach, reg 159
+    // fan rotation from the tach, reg 159
     const bool ft = fw9_ok(f.fan_tach);
     e.add("fan_tach", ft ? std::to_string(f.fan_tach & 0xFF) : "");
     e.add("fan_rotation", !ft ? "" : (f.fan_tach & (1 << 13)) ? "NOT_SPINNING" : (f.fan_tach & (1 << 14)) ? "tach_unavailable"
                                    : (f.fan_tach & 0xFF) == 0 ? "unknown" : (f.fan_tach & 0xFF) == 0xFF ? "stopped" : "spinning");
     e.add("fan_boot_rotation_s", ft && ((f.fan_tach >> 8) & 0x0F) != 15 ? std::to_string((f.fan_tach >> 8) & 0x0F) : "");
-    // batch 3c: MAX6615 reg 0x1C (D0..D5) read once at boot, for diagnosis only (meaning unconfirmed)
+    // MAX6615 reg 0x1C (D0..D5) read once at boot, for diagnosis only (meaning unconfirmed)
     e.add("fan_chip_reg1c", f.fan_reg1c >= 0 ? pro_hex(f.fan_reg1c, 2) : "");
     e.add("i2c2_bus_clears", fw9_num(f.i2c2_clears));
     e.add("i2c2_errors_total", fw9_num(f.i2c2_errors));
@@ -1415,7 +1415,7 @@ class ProDiagnostics {
       e.raise(PRO_DIAG_ERROR, "fan NOT spinning: commanded >= 50 % for 10 s, tach stalled",
               "stop and let it cool; check the fan, its connector and its +12 V");
     }
-    // batch 3c: reg 159 bit 14 = tach unavailable (stuck 0xFF at high duty, never a valid reading):
+    // reg 159 bit 14 = tach unavailable (stuck 0xFF at high duty, never a valid reading):
     // the fan's speed cannot be checked on this robot; that is not a fault, so the status stays OK
     // (shown as fan_rotation = tach_unavailable)
     if (ft && (f.fan_tach & (1 << 14)) && !(f.fan_tach & (1 << 13))) {

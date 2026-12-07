@@ -38,7 +38,8 @@ struct ProControllerState;
  *    CL_FLAGS. With every one of them off and KP 150 the controller is the
  *    20007 one (pro_fw_param_off_value()).
  *  0x0130 (FW 20009): ids 0..47; ids 0..45 as 0x012E except the
- *    TACH_FAULT_U default 400 (was 150) and CL_FLAGS 0..511 (bits 2..8 new);
+ *    TACH_FAULT_U default 400 (was 150) and CL_FLAGS 0..511 (bits 2..8 new)
+ *    with default 15 (was 3);
  *    id 46 FLIP_RAMP and id 47 BAT_ILIM_PCT (protection) appended. Their
  *    readbacks are regs 252/254, the last even registers.
  * The parameters a board has are the ones of its layout; a board with any
@@ -65,8 +66,9 @@ constexpr uint16_t PRO_FW_PARAM_LAYOUT_0130 = 0x0130;
 constexpr int PRO_FW_PARAM_COUNT_012E = 46;
 extern const ProFwParamSpec PRO_FW_PARAMS_012E[PRO_FW_PARAM_COUNT_012E];
 constexpr uint16_t PRO_FW_PARAM_LAYOUT_012E = 0x012E;
-/* CL_FLAGS (id 45) bits. 0/1 from FW 20008-cl; 2..8 from FW 20009 (all off by
- * default there; a 20008-cl board only accepts 0..3) */
+/* CL_FLAGS (id 45) bits. 0/1 from FW 20008-cl; 2..8 from FW 20009, where the
+ * default is 15 (bits 2 and 3 on, 4..8 off) and a saved 20008-cl table is migrated by
+ * adding bits 2 and 3. A 20008-cl board only accepts 0..3. */
 enum ProClFlag : uint16_t {
   PRO_CL_SLEW_INTEGRATION = 1u << 0,
   PRO_CL_START_WITHOUT_P = 1u << 1,
@@ -76,7 +78,7 @@ enum ProClFlag : uint16_t {
   PRO_CL_BAT_ILIM = 1u << 5,       // 20009: battery soft limit (BAT_ILIM_PCT)
   PRO_CL_VOLTAGE_FF = 1u << 6,     // 20009: voltage-compensated feedforward
   PRO_CL_TIMER4_SCHED = 1u << 7,   // 20009: Timer4-scheduled 100 Hz loop
-  PRO_CL_LOWV_DERATE = 1u << 8,    // 20009 batch 3b: drive cap below 13.2 V per section
+  PRO_CL_LOWV_DERATE = 1u << 8,    // 20009: drive cap below 13.2 V per section
 };
 /* "slew|start_without_p|..." for a CL_FLAGS value */
 /* Pro cell (section) voltage from regs 24/26: V_Cell -> 430k/100k
@@ -422,21 +424,20 @@ struct ProFw20009 {
   long probe[2] = {-1, -1};        // 151 / 153: tach interval probe L / R
   long flip_reversals = -1;        // 155: flipper reversals sent to 0 first
   long loop_samples = -1;          // 157 lo byte: controller samples in the last ~1 s (100 = none lost)
-  long fan_reg1c = -1;             // 157 bits 8..13 (batch 3c): MAX6615 reg 0x1C D0..D5 read once
+  long fan_reg1c = -1;             // 157 bits 8..13: MAX6615 reg 0x1C D0..D5 read once
                                    //      at boot, bit 14 = read OK; -1 = not read / older build
-  // batch 3b
+  // FW 20009 regs 131 and 159
   long lowv = -1;                  // 131: 0..9 cap, 10 enabled, 11 derating, 12 no voltage,
                                    //      13 at/below floor (12.4 V), 14 at/below start (13.2 V)
   long fan_tach = -1;              // 159: 0..7 tach (0 none/not measuring, 0xFF stalled),
                                    //      8..11 boot s to rotation (15 never), 12 seen, 13 NOT
-                                   //      spinning, 14 tach unavailable (batch 3c; "never spun"
-                                   //      in the unreleased 3b build)
+                                   //      spinning, 14 tach unavailable
 
   enum FanBoot : uint16_t {
     FB_RAN = 1u << 0, FB_CHIP = 1u << 1, FB_BURST = 1u << 2, FB_PROFILE = 1u << 3,
     FB_FAILED = 1u << 4, FB_MISMATCH = 1u << 5, FB_DUTY_SEEN = 1u << 6,
-    FB_SPIN_SEEN = 1u << 7,   // batch 3b: tach showed rotation during the burst
-    FB_LATE = 1u << 11,       // batch 3e: the late burst ran (cold start; retries now bits 8..10)
+    FB_SPIN_SEEN = 1u << 7,   // tach showed rotation during the burst
+    FB_LATE = 1u << 11,       // the late burst ran (cold start; retries now bits 8..10)
   };
   enum I2c2Bus : uint16_t {
     BUS_SDA_HIGH = 1u << 0, BUS_SCL_HIGH = 1u << 1, BUS_SDA_STUCK = 1u << 2,
@@ -1471,8 +1472,8 @@ class RoverRobotics::ProProtocolObject
     FW9_PROBE_R = 153,
     FW9_FLIP_REVERSALS = 155,
     FW9_LOOP_SAMPLES = 157,
-    FW9_LOWV = 131,           // batch 3b
-    FW9_FAN_TACH = 159,       // batch 3b
+    FW9_LOWV = 131,
+    FW9_FAN_TACH = 159,
     FW9_DIR_L = 249,
     FW9_DIR_R = 251,
     FW9_KICKS = 253,

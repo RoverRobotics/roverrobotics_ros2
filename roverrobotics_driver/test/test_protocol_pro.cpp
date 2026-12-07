@@ -4197,8 +4197,8 @@ FakeFirmware firmware_20009(int boot_ms = 0) {
   }
   fw.regs9[149] = 0x1000 | 1000;  // voltage FF enabled, scale 1.000
   fw.regs9[157] = 100;
-  fw.regs9[131] = 1000;            // batch 3b: low-voltage derate off, cap 1000, voltage ok
-  fw.regs9[159] = 0x1314;          // batch 3b: tach 0x14, rotation 3 s into the boot burst, seen
+  fw.regs9[131] = 1000;            // low-voltage derate off, cap 1000, voltage ok
+  fw.regs9[159] = 0x1314;          // tach 0x14, rotation 3 s into the boot burst, seen
   return fw;
 }
 
@@ -4238,18 +4238,20 @@ TEST(ProFw20009, LayoutTablesAndRanges) {
   EXPECT_EQ(RoverRobotics::pro_fw_param_ros_name(46), "fw.flip_ramp");
   EXPECT_EQ(RoverRobotics::pro_fw_param_ros_name(47), "fw_protection.bat_ilim_pct");
   EXPECT_EQ(RoverRobotics::pro_fw_param_from_ros_name("fw_protection.bat_ilim_pct"), 47);
-  // ids 0..45 as 20008-cl except the TACH_FAULT_U default and the CL_FLAGS max
+  // ids 0..45 as 20008-cl except the TACH_FAULT_U and CL_FLAGS defaults and the CL_FLAGS max
   for (int id = 0; id < PRO_FW_PARAM_COUNT_012E; id++) {
     EXPECT_STREQ(PRO_FW_PARAMS_0130[id].name, PRO_FW_PARAMS_012E[id].name);
     EXPECT_EQ(PRO_FW_PARAMS_0130[id].min, PRO_FW_PARAMS_012E[id].min) << id;
     EXPECT_EQ(PRO_FW_PARAMS_0130[id].protection, PRO_FW_PARAMS_012E[id].protection) << id;
-    if (id != 15) EXPECT_EQ(PRO_FW_PARAMS_0130[id].def, PRO_FW_PARAMS_012E[id].def) << id;
+    if (id != 15 && id != 45) EXPECT_EQ(PRO_FW_PARAMS_0130[id].def, PRO_FW_PARAMS_012E[id].def) << id;
     if (id != 45) EXPECT_EQ(PRO_FW_PARAMS_0130[id].max, PRO_FW_PARAMS_012E[id].max) << id;
   }
   EXPECT_EQ(PRO_FW_PARAMS_012E[15].def, 150);
   EXPECT_EQ(PRO_FW_PARAMS_0130[15].def, 400);
   EXPECT_EQ(PRO_FW_PARAMS_012E[45].max, 3);
-  EXPECT_EQ(PRO_FW_PARAMS_0130[45].max, 511);  // batch 3b: bit 8 low-voltage derate
+  EXPECT_EQ(PRO_FW_PARAMS_012E[45].def, 3);
+  EXPECT_EQ(PRO_FW_PARAMS_0130[45].def, 15);   // FW 20009: bits 2 and 3 on by default
+  EXPECT_EQ(PRO_FW_PARAMS_0130[45].max, 511);  // bit 8 low-voltage derate
   EXPECT_EQ(PRO_FW_PARAMS_0130[46].def, 248);
   EXPECT_FALSE(PRO_FW_PARAMS_0130[46].protection);
   EXPECT_EQ(PRO_FW_PARAMS_0130[47].def, 80);
@@ -4287,6 +4289,9 @@ TEST(ProFw20009, ConfiguredTargetsGet012eThen0130Values) {
 TEST(ProFw20009, BoardSyncsNewValuesAndReadsTheTelemetry) {
   FakeBoard board;
   board.set_firmware(firmware_20009());
+  // CL_FLAGS 3 in RAM (saved that way after the migration), not the 20009
+  // default 15: fw_layout_0130 cl_flags 15 has to be written
+  board.set_param(45, 3);
   auto pro = make_pro(board);
   auto t = yaml_targets();
   t[46] = 300;   // FLIP_RAMP
@@ -4325,11 +4330,11 @@ TEST(ProFw20009, BoardSyncsNewValuesAndReadsTheTelemetry) {
   EXPECT_GE(board.requests(109), 1);
   EXPECT_GE(board.requests(255), 1);
   EXPECT_GE(board.requests(157), 1);
-  // batch 3b: regs 131 (low-voltage derate) and 159 (fan tach)
+  // regs 131 (low-voltage derate) and 159 (fan tach)
   ASSERT_TRUE(wait_board(*pro, [](const ProBoardInfo &i) { return i.fw9.lowv == 1000 && i.fw9.fan_tach == 0x1314; }))
       << "regs 131/159 not read";
-  EXPECT_EQ(pro->board_info().fw9.fan_reg1c, -1) << "reg 157 hi byte 0 (3b build): 0x1C not reported";
-  // batch 3c: reg 157 hi byte = MAX6615 reg 0x1C D0..D5 (bit 14 = read OK); lo byte stays the sample count
+  EXPECT_EQ(pro->board_info().fw9.fan_reg1c, -1) << "reg 157 hi byte 0: 0x1C not reported";
+  // reg 157 hi byte = MAX6615 reg 0x1C D0..D5 (bit 14 = read OK); lo byte stays the sample count
   board.set_reg9(157, 0x4000 | (0x2A << 8) | 99);
   ASSERT_TRUE(wait_board(*pro, [](const ProBoardInfo &i) { return i.fw9.fan_reg1c == 0x2A; }))
       << "reg 157 hi byte not parsed";
@@ -4724,7 +4729,7 @@ TEST(ProFw20009, CounterHelpers) {
   EXPECT_EQ(RoverRobotics::ProFw20009::name_text(none), "");
   EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x0013), "ran|chip|FAILED");
   EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x008F), "ran|chip|burst|profile|spin_seen");
-  // batch 3e: bit 11 = late burst; retries are bits 8..10 (0x0700) and are not named
+  // bit 11 = late burst; retries are bits 8..10 (0x0700) and are not named
   EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x084F), "ran|chip|burst|profile|duty_seen|late_burst");
   EXPECT_EQ(RoverRobotics::ProFw20009::fan_boot_names(0x074F), "ran|chip|burst|profile|duty_seen");
 }
