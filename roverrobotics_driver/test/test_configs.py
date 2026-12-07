@@ -19,8 +19,9 @@ CAN_ROBOTS = {'max_130', 'max_150', 'mega', 'mini', 'miti', 'miti_65'}
 
 ROBOT_TYPES = {'pro', 'zero2', 'mini_2wd', 'mini', 'miti', 'max', 'mega'}
 CONTROL_MODES = {'TRACTION_CONTROL', 'INDEPENDENT_WHEEL', 'closed_loop', 'OPEN_LOOP'}
-# the Rover Pro has its own three modes (control_mode in pro_config.yaml)
-PRO_CONTROL_MODES = {'open_loop', 'host_closed_loop', 'firmware_closed_loop'}
+# the Rover Pro has its own three modes (control_mode in pro_config.yaml), and auto
+# (firmware_closed_loop on FW 20009, open_loop on older firmware)
+PRO_CONTROL_MODES = {'auto', 'open_loop', 'host_closed_loop', 'firmware_closed_loop'}
 # not read by the driver
 DOCUMENTATION_KEYS = {'drivetrain'}
 

@@ -764,6 +764,7 @@ What each control mode needs:
 | ``fw.tach_fault_u`` the shipped ``pro_config.yaml`` gives this board | — | 150 | 150 | 150 | 400 |
 | ``fw.cl_flags`` range (see *Closed-loop options*) | — | — | — | 0–3 | 0–255 (0–511 with the low-voltage derate) |
 | ``fw.cl_flags`` the shipped ``pro_config.yaml`` gives this board | — | — | — | 3 | 15 |
+| Control mode with the shipped ``control_mode: auto`` | ``open_loop`` | ``open_loop`` | ``open_loop`` | ``open_loop`` | ``firmware_closed_loop`` |
 | Closed-loop range (``125 / pro_bytes_per_mps`` m/s) | — | ``pro_bytes_per_mps`` ≥ 47 | ≥ 28.2 | ≥ 28.2 | ≥ 28.2 |
 | ``fw.flipper_offset`` | no | 20006 only | yes | yes | yes |
 | ``fw.flip_ramp``, ``fw_protection.bat_ilim_pct`` | no | no | no | no | yes |
@@ -800,13 +801,20 @@ The flow used so far, with a PICkit programmer and the Microchip programming sof
 
 ### Control modes
 
-``control_mode`` in ``pro_config.yaml`` picks **one** speed loop. All three send the same command bytes to the board (125 = stop, 50 bytes per m/s per track); they differ in who regulates the speed.
+``control_mode`` in ``pro_config.yaml`` picks **one** speed loop. All three send the same command bytes to the board (125 = stop, 50 bytes per m/s per track); they differ in who regulates the speed. The shipped value is ``auto``, which picks one of them by firmware (below).
 
 | Mode | Who controls the speed | Use it for |
 | --- | --- | --- |
 | ``open_loop`` | Nobody: the byte is a motor duty. Load, slope and battery voltage decide the real speed, and a track only starts moving at about 0.16 m/s (dead band). ``/diagnostics`` stays **WARN** "speed not regulated" with ``speed_regulated: false``. | Driving by hand; the behaviour of older firmware |
 | ``host_closed_loop`` | The driver's per-track PID on the computer, using the track speeds the board reports (``motor_control_*_gain`` and optional feedforward ``host_ff.*``). ``INDEPENDENT_WHEEL``, ``TRACTION_CONTROL`` and ``closed_loop`` select this mode too. | Any firmware, when firmware closed loop is not available |
 | ``firmware_closed_loop`` | The board's own speed controller (FW 20004 and later); the byte is a speed setpoint. Falls back to ``open_loop`` with an ERROR on older firmware. | Navigation and anything that needs the commanded speed to be the real speed |
+| ``auto`` (shipped) | ``firmware_closed_loop`` on FW 20009 (parameter layout 0x0130), ``open_loop`` on 20008 and older. Never ``host_closed_loop``. | The default |
+
+**``auto``.** The driver decides when it reads the board's parameter layout, at every connection (start, board restart, link loss), while the board gate still holds the motors neutral, and enters or leaves the firmware closed loop through the same checked mode step as a manual change (3x 240/1 or 240/0, confirmed through reg 110) before the board is reported ready. A 20009 board whose reg 100 lacks the closed-loop bits stays in ``open_loop``. Until the layout is read, and on firmware without one, the mode is ``open_loop``. The start-up log (``control mode firmware_closed_loop: auto: FW 20009 (layout 0x0130): firmware_closed_loop``) and ``control_mode_source`` in the ``rover_pro: controller`` status of ``/diagnostics`` say which mode was chosen and why; with an explicit mode it reads ``control_mode <mode> (configured)``.
+
+**An explicit mode wins.** Set ``control_mode`` to ``open_loop``, ``host_closed_loop`` or ``firmware_closed_loop`` in ``pro_config.yaml`` (or a launch override) and ``auto`` is off for every firmware. A run-time ``ros2 param set ... control_mode <mode>`` turns it off too; ``ros2 param set ... control_mode auto`` turns it back on and applies the mode for the connected board at once. Like every run-time mode change it is refused while the robot moves, and afterwards the resume rule below applies (commands are ignored until a zero command or silence).
+
+**Do not combine ``host_closed_loop`` with the firmware closed loop.** ``host_closed_loop`` runs the driver's PID on top of open-loop duty bytes; on a board in firmware closed loop the bytes are speed setpoints, and a second loop on top of the board's would fight it. The modes are exclusive by design: selecting ``host_closed_loop`` takes the board out of its closed loop first, and ``auto`` never picks it. To use the driver's PID on a 20009 board, set ``control_mode: host_closed_loop`` explicitly.
 
 Switch at run time, with the robot stopped (a request while moving is refused with the reason):
 
@@ -814,7 +822,7 @@ Switch at run time, with the robot stopped (a request while moving is refused wi
 ros2 param set /roverrobotics_driver control_mode firmware_closed_loop
 ```
 
-The shipped default is ``open_loop``; the default for the release is TBD after the ground tests. **Do not run Nav2 in open loop**: the driver checks which nodes publish on ``speed_topic`` once a second and gives a WARN when a Nav2 node (``nav2_node_patterns``) drives the robot in ``open_loop``.
+The shipped default is ``auto``: ``firmware_closed_loop`` on FW 20009, ``open_loop`` on older firmware. **Do not run Nav2 in open loop**: the driver checks which nodes publish on ``speed_topic`` once a second and gives a WARN when a Nav2 node (``nav2_node_patterns``) drives the robot in ``open_loop``.
 
 Whatever the mode, the board's communication watchdog stops the tracks about 0.33 s after the computer goes quiet, and the driver itself stops the robot after ``cmd_vel_timeout_sec`` without a command. See the warning at the top of this section for what the watchdog does **not** do.
 
@@ -824,7 +832,7 @@ Whatever the mode, the board's communication watchdog stops the tracks about 0.3
 
 | Parameter | Description |
 | --- | --- |
-| ``control_mode`` | See *Control modes*. Settable at run time, robot stopped. |
+| ``control_mode`` | See *Control modes*. Shipped: ``auto`` (``firmware_closed_loop`` on FW 20009, ``open_loop`` on older firmware); an explicit mode wins. Settable at run time, robot stopped. |
 | ``max_velocity_step`` | Largest drop in commanded speed per 50 ms when slowing or reversing. ``0.2`` = 4 m/s², so reversals are quick but not instant. ``0`` = unlimited. |
 | ``max_linear_acceleration`` / ``max_angular_acceleration`` / ``max_angular_deceleration`` | Ramp limits: 1.5 m/s² when speeding up, 15.0 rad/s² while a turn builds up, and ``0`` (unlimited) when a turn slows or reverses, so the robot stops turning as soon as you let go. ``0`` = unlimited. Settable at run time. |
 | ``speed_ceiling_enabled``, ``linear_top_speed``, ``angular_top_speed`` | Driver speed ceiling on every ``cmd_vel`` source: 1.5 m/s and 4.84 rad/s. ``speed_ceiling_enabled: false`` lifts it, for tuning runs only. |
