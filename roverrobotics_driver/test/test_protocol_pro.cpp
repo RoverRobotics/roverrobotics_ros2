@@ -4861,6 +4861,40 @@ TEST(ProAutoControlMode, A20009BoardWithoutTheClosedLoopBitsStaysOpenLoop) {
   EXPECT_EQ(board.drive_mode(), 0);
 }
 
+// the driver's resume gate samples the board gate every 50 ms, but a mode step
+// or a parameter write runs inside one ROS callback: the closure count is what
+// shows it
+TEST(ProAutoControlMode, GateClosuresCountJobsModeStepsAndRestarts) {
+  FakeBoard board;
+  board.set_firmware(firmware_20009());
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(yaml_targets());
+  set_yaml_layout_values_20009(*pro);
+  ASSERT_TRUE(pro->set_control_mode(RoverRobotics::PRO_OPEN_LOOP).ok);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  EXPECT_EQ(pro->motion_gate_closures(), 0u);  // the first opening is not a closure
+  drive(*pro, 0.5, 0.0, 0.0, 300ms);
+  stop(*pro);
+  EXPECT_EQ(pro->motion_gate_closures(), 0u);  // driving closes nothing
+  // run-time auto on 20009: the mode step into the firmware closed loop
+  ASSERT_TRUE(pro->set_control_mode_auto().ok);
+  ASSERT_EQ(board.drive_mode(), 2);
+  EXPECT_EQ(pro->motion_gate_closures(), 1u);
+  EXPECT_EQ(pro->board_info().gate_closures, 1u);
+  // a parameter write
+  std::this_thread::sleep_for(300ms);
+  ASSERT_TRUE(pro->fw_param_set(0, 260).ok);
+  EXPECT_EQ(pro->motion_gate_closures(), 2u);
+  // the same mode again: nothing to do, the gate stays open
+  ASSERT_TRUE(pro->set_control_mode_auto().ok);
+  EXPECT_EQ(pro->motion_gate_closures(), 2u);
+  // a board restart
+  const auto n = pro->board_info().ready_count;
+  board.reset_board(1500);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms, n));
+  EXPECT_GE(pro->motion_gate_closures(), 3u);
+}
+
 TEST(ProFw20009, CounterHelpers) {
   unsigned long total = 0;
   RoverRobotics::ProFw20009::unwrap(250, 3, 8, total);

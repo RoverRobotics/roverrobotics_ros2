@@ -194,6 +194,7 @@ class RobotDriver : public rclcpp::Node {
   std::array<long, PRO_FW_PARAM_COUNT> fw_declared_min_{};
   std::array<long, PRO_FW_PARAM_COUNT> fw_declared_max_{};
   unsigned long board_ready_seen_ = 0;
+  unsigned long board_gate_closures_seen_ = 0;  // ProBoardInfo::gate_closures
   bool board_was_ready_ = false;
   std::string board_reason_logged_;
   std::string board_sync_error_logged_;

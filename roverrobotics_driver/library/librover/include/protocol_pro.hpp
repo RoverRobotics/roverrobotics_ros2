@@ -566,6 +566,11 @@ struct RoverRobotics::ProBoardInfo {
   bool ready = false;       // this board gate allows motion
   std::string reason;       // why not ready, "" when ready
   unsigned long ready_count = 0;  // times the gate opened
+  /* times the gate closed after being open: a firmware job (parameter write,
+   * save, factory reset), a control-mode step, a board restart or reset. A
+   * job runs inside one ROS callback, so a control loop that only samples
+   * ready cannot see it; this counter can. */
+  unsigned long gate_closures = 0;
   long caps2 = -1;          // reg 100, -1 = not read
   long layout = -1;         // reg 102
   int param_count = 0;      // parameters of that layout (23, 32 or 46), 0 = none
@@ -877,6 +882,8 @@ class RoverRobotics::ProProtocolObject
   void set_allow_unknown_firmware(bool allow);
   /* true once the firmware is resolved to a profile that may drive */
   bool firmware_motion_allowed();
+  /* ProBoardInfo::gate_closures, without copying the board record */
+  unsigned long motion_gate_closures();
   /*
    * @brief Poll and frame rates; values out of range fall back to their
    * defaults. Takes effect on the next frame.

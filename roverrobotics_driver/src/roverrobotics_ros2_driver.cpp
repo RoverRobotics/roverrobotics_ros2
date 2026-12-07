@@ -1411,14 +1411,23 @@ void RobotDriver::publish_ramped_velocity()
       const bool link_dropped = pro_link_drop_seen_.exchange(false);
       ProResumeGate &resume_gate = holds_.resume_gate();
       const bool was_waiting = resume_gate.awaiting_zero();
+      /* a firmware job or control-mode step closes the board gate inside a
+       * parameter or service callback, between two ticks of this timer: the
+       * board's closure count shows it */
+      const unsigned long closures = pro ? pro->motion_gate_closures() : 0;
+      if (closures != board_gate_closures_seen_) {
+        board_gate_closures_seen_ = closures;
+        resume_gate.update(false, now);
+      }
       resume_gate.update(motion_allowed && !link_dropped && !pro_link_down_ &&
                               robot_->is_connected(), now);
       if (!was_waiting && resume_gate.awaiting_zero()) {
         target_linear_velocity_ = 0.0;
         last_incoming_angular_z_ = 0.0;
         target_flipper_ = 0.0;
-        RCLCPP_WARN(get_logger(), "motion gate closed (link loss or board restart): once it "
-                                  "reopens, commands are ignored until a zero command");
+        RCLCPP_WARN(get_logger(), "motion gate closed (link loss, board restart, firmware write or "
+                                  "mode step): once it reopens, commands are ignored until a zero "
+                                  "command");
       }
       if (resume_gate.tick(now, cmd_vel_timeout_sec_)) {
         RCLCPP_INFO(get_logger(), "no command since the link recovery: resume gate cleared%s",
