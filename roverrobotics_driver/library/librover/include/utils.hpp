@@ -9,9 +9,9 @@
 
 namespace RoverRobotics {
 struct PidGains {
-  double Kp;
-  double Ki;
-  double Kd;
+  double Kp = 0;
+  double Ki = 0;
+  double Kd = 0;
   PidGains();
   PidGains(double p, double i, double d) : Kp(p), Ki(i), Kd(d) {}
 };
@@ -77,8 +77,8 @@ class OdomControl {
   double velocity_error_;
 
   // Returned value
-  double motor_command_vel_;
-  double deadband_offset_;
+  double motor_command_vel_ = 0;
+  double deadband_offset_ = 0;
 
   // velocity feedback
   double velocity_commanded_;
@@ -86,7 +86,7 @@ class OdomControl {
   double measured_vel_;
   std::vector<double> velocity_filtered_history_;
   std::vector<double> velocity_history_;
-  bool velocity_control_on_;
+  bool velocity_control_on_ = false;
   bool skip_measurement_;
 
  private:

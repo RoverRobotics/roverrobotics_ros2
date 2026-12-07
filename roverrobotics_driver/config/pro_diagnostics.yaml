@@ -1,0 +1,24 @@
+# diagnostic_aggregator configuration for the Rover Pro.
+#   ros2 launch roverrobotics_driver pro.launch.py diagnostics_aggregator:=true
+#   ros2 run rqt_robot_monitor rqt_robot_monitor
+# shows "Rover Pro/link", "Rover Pro/board", ... from the driver's "rover_pro: <name>"
+# statuses; a status that stops arriving turns STALE after `timeout` seconds.
+# The older "roverrobotics_driver: *" statuses (diagnostics_legacy) go under "Rover Pro (legacy)".
+analyzers:
+  ros__parameters:
+    path: Aggregation
+    rover_pro:
+      type: diagnostic_aggregator/GenericAnalyzer
+      path: Rover Pro
+      find_and_remove_prefix: ['rover_pro: ']
+      expected: ['rover_pro: link', 'rover_pro: board', 'rover_pro: firmware',
+                 'rover_pro: controller', 'rover_pro: drive_left', 'rover_pro: drive_right',
+                 'rover_pro: flipper', 'rover_pro: battery', 'rover_pro: thermal',
+                 'rover_pro: safety', 'rover_pro: teleop', 'rover_pro: odometry',
+                 'rover_pro: polling']
+      timeout: 5.0
+    rover_pro_legacy:
+      type: diagnostic_aggregator/GenericAnalyzer
+      path: Rover Pro (legacy)
+      find_and_remove_prefix: ['roverrobotics_driver: ']
+      timeout: 5.0

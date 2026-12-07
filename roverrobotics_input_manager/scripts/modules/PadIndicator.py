@@ -1,7 +1,9 @@
 import time
 
 from .PadFeedback import (PadFeedback, read_pad_battery,
-                          TRIGGER_OFF, TRIGGER_RESIST, TRIGGER_WALL)
+                          TRIGGER_OFF, TRIGGER_RESIST, TRIGGER_WALL,
+                          TRIGGER_WEAPON, TRIGGER_VIBRATION, vibration_params)
+from .Ps5Features import bar_bits
 
 # Robot state -> light bar colour and rumble. One state is shown at a time, by
 # priority, so the light bar stays readable. Colours are paired with a blink
@@ -65,6 +67,11 @@ PAD_NAG = (220, 0, 700)     # left motor only, long: charge the pad before it dr
 # and a second beat close behind when it is critical, so it reads as quickening
 HEARTBEAT = [(200, 0, 130), (0, 0, 90), (130, 0, 100)]
 HEARTBEAT_CRIT = HEARTBEAT + [(0, 0, 260)] + HEARTBEAT
+STALL = (200, 230, 250)     # flipper pushed but not turning
+DROPPED = (255, 255, 700)   # the pad was dropped: soft e-stop
+STALL_BUZZ_S = 0.4          # trigger buzz on a flipper stall
+STALL_BUZZ = vibration_params(0, 6, 40)   # whole travel, amplitude 6/8, 40 Hz
+LED_FLASH_S = 0.25          # player LEDs off this long when a speed step is refused
 
 # one-shot rumble on entering a state: [(strong, weak, ms), ...]
 ON_ENTRY = {
@@ -108,7 +115,8 @@ class PadIndicator:
         self._autonomy = False
         self._moving = False
         self._still_since = time.monotonic()
-        self._soc = None
+        self._soc = None            # shown; None = unknown
+        self._soc_taken = None      # the rest filter's last accepted value, kept while unknown
         self._charging = False
         self._driver_seen = None
         self._hardware_fault = False
@@ -119,6 +127,10 @@ class PadIndicator:
         self._next_pad_pulse = 0.0
         self._pad_burst_until = 0.0
         self._trigger_mode = None
+        self._click = None          # flipper click: weapon-effect params, None = off
+        self._buzz_until = 0.0
+        self._speed_level = None    # player LED bar; None = leave the LEDs alone
+        self._led_flash_until = 0.0
 
     # ---- inputs ----
 
@@ -142,11 +154,17 @@ class PadIndicator:
         self._autonomy = bool(active)
 
     def set_battery(self, soc, charging):
-        # SOC is voltage-derived, so load sag and regen fake it: only take it once the motors rest
-        rested = not self._moving and time.monotonic() - self._still_since >= BATT_REST_S
-        if self._soc is None or soc is None or rested:
-            self._soc = soc
+        # SOC is voltage-derived, so load sag and regen fake it: only take it once the motors rest.
+        # An unknown reading (None or NaN: stale, booting) shows nothing but keeps the last
+        # accepted value, so the next reading still has to pass the rest filter
         self._charging = bool(charging)
+        if soc is None or soc != soc:
+            self._soc = None
+            return
+        rested = not self._moving and time.monotonic() - self._still_since >= BATT_REST_S
+        if self._soc_taken is None or rested:
+            self._soc_taken = soc
+        self._soc = self._soc_taken
 
     def set_hardware_fault(self, faulted):
         # the robot is alive but refuses to move: a stale VESC holds all motors stopped
@@ -186,6 +204,38 @@ class PadIndicator:
 
     def tick_link_warn(self):
         self._pad.pattern([LINK])
+
+    # ---- DualSense: flipper feel, speed LEDs, dropped pad ----
+
+    def set_flipper_click(self, params):
+        self._click = tuple(params) if params else None
+
+    def flipper_stall(self):
+        self._buzz_until = time.monotonic() + STALL_BUZZ_S
+        self._pad.pattern([STALL])
+        if self._state is not None:
+            self._apply_triggers(self._state)
+
+    def set_speed_level(self, count):
+        if count == self._speed_level:
+            return
+        self._speed_level = count
+        self._show_speed(time.monotonic())
+
+    def flash_speed_leds(self):
+        if self._speed_level is None:
+            return
+        self._led_flash_until = time.monotonic() + LED_FLASH_S
+        self._show_speed(time.monotonic())
+
+    def _show_speed(self, now):
+        if self._speed_level is None:
+            return
+        lit = 0 if now < self._led_flash_until else self._speed_level
+        self._pad.set_player_leds(bar_bits(lit))
+
+    def dropped(self):
+        self._pad.pattern([DROPPED])
 
     # ---- arbitration ----
 
@@ -261,6 +311,7 @@ class PadIndicator:
             self._next_pad_pulse = 0.0
             self._pad_burst_until = 0.0
 
+        self._show_speed(now)
         self._apply_triggers(state)
 
     def _apply_triggers(self, state):
@@ -273,10 +324,14 @@ class PadIndicator:
             mode, params = TRIGGER_WALL, (2, 7, 8)      # hard stop across most of the travel
         elif state == TIP_WARN:
             mode, params = TRIGGER_RESIST, (4, 8)       # resistance from mid-travel
+        elif time.monotonic() < self._buzz_until:
+            mode, params = TRIGGER_VIBRATION, STALL_BUZZ
+        elif self._click:
+            mode, params = TRIGGER_WEAPON, self._click  # click where the flipper starts
         else:
             mode, params = TRIGGER_OFF, ()
-        if mode != self._trigger_mode:
-            self._trigger_mode = mode
+        if (mode, params) != self._trigger_mode:
+            self._trigger_mode = (mode, params)
             self._pad.set_triggers(mode, params)
 
     def close(self):
