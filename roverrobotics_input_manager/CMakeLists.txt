@@ -21,6 +21,12 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_pad_motion test/test_pad_motion.py
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     TIMEOUT 60)
+  ament_add_pytest_test(test_pad_indicator test/test_pad_indicator.py
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    TIMEOUT 60)
+  ament_add_pytest_test(test_ps5_features test/test_ps5_features.py
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    TIMEOUT 60)
 endif()
 
 ament_package()

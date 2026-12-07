@@ -107,7 +107,7 @@ if(BUILD_TESTING)
     library/librover/src/protocol_pro.cpp
     library/librover/src/comm_serial.cpp
     library/librover/src/utils.cpp
-    TIMEOUT 300)
+    TIMEOUT 900)  # ~400 s on a CI runner: the fake-board pty tests run in real time
   target_include_directories(test_protocol_pro PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/library/librover/include)
   # Rover Pro /diagnostics: one fault-injection test per catalogue row
