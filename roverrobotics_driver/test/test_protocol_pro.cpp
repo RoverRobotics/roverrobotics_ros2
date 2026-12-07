@@ -4715,6 +4715,152 @@ TEST(ProAutoControlMode, RunTimeSwitchOnlyWhileStoppedAndExplicitTurnsItOff) {
   EXPECT_EQ(pro->board_info().mode_source, "control_mode open_loop (configured)");
 }
 
+namespace {
+
+// the driver started again against a board that keeps its state (no power-up)
+std::unique_ptr<ProProtocolObject> auto_restart(FakeBoard &board) {
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(yaml_targets());
+  set_yaml_layout_values_20009(*pro);
+  const ProFwResult r = pro->set_control_mode_auto();
+  EXPECT_TRUE(r.ok) << r.message;
+  return pro;
+}
+
+// the driver dies without its exit sequence: the board misses the 3x 240/0
+// (and stops the motors on its comms watchdog), so it stays in its drive mode
+void driver_killed(FakeBoard &board, std::unique_ptr<ProProtocolObject> &pro) {
+  board.set_mode(FakeBoard::SILENT);
+  pro.reset();
+  board.resume();
+  board.clear();
+}
+
+void expect_neutral_until_last_240(const std::vector<FakeBoard::HostFrame> &f) {
+  size_t last = 0;
+  for (size_t i = 0; i < f.size(); i++) {
+    if (f[i].cmd == 240) last = i;
+  }
+  for (size_t i = 0; i <= last && i < f.size(); i++) EXPECT_TRUE(f[i].neutral()) << i;
+}
+
+}  // namespace
+
+TEST(ProAutoControlMode, RestartAfterADriverCrashKeepsTheClosedLoopOn20009) {
+  FakeBoard board;
+  auto pro = auto_board(board, firmware_20009());
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  ASSERT_EQ(board.drive_mode(), 2);
+  driver_killed(board, pro);
+  ASSERT_EQ(board.drive_mode(), 2);
+  // auto starts as open_loop until the layout is read; it must not leave the
+  // closed loop on the way (no 240/0) and must not re-arm it either
+  pro = auto_restart(board);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  const auto b = pro->board_info();
+  EXPECT_EQ(b.mode_active, RoverRobotics::PRO_FIRMWARE_CLOSED_LOOP);
+  EXPECT_TRUE(b.closed_loop_confirmed);
+  EXPECT_EQ(b.ready_count, 1u);
+  EXPECT_EQ(board.drive_mode(), 2);
+  EXPECT_EQ(count_cmd(board.frames(), 240), 0);
+  for (const auto &h : board.frames()) EXPECT_TRUE(h.neutral());
+}
+
+TEST(ProAutoControlMode, RestartLeavesAClosedLoopLeftOnA20008Board) {
+  FakeBoard board;
+  board.set_firmware(firmware_20008());
+  auto pro = make_pro(board);
+  pro->set_fw_param_targets(yaml_targets());
+  set_yaml_layout_values_20009(*pro);
+  ASSERT_TRUE(pro->set_control_mode(RoverRobotics::PRO_FIRMWARE_CLOSED_LOOP).ok);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  ASSERT_EQ(board.drive_mode(), 2);
+  driver_killed(board, pro);
+  ASSERT_EQ(board.drive_mode(), 2);
+  // the shipped auto on 20008: open loop, so the board is taken out (3x 240/0)
+  // before anything moves
+  pro = auto_restart(board);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  const auto b = pro->board_info();
+  EXPECT_EQ(b.mode_active, RoverRobotics::PRO_OPEN_LOOP);
+  EXPECT_FALSE(b.closed_loop_confirmed);
+  EXPECT_EQ(board.drive_mode(), 0);
+  const auto f = board.frames();
+  EXPECT_EQ(count_cmd(f, 240, 0), 3);
+  EXPECT_EQ(count_cmd(f, 240, 1), 0);
+  EXPECT_TRUE(armed_runs_of_three(f, 240));
+  expect_neutral_until_last_240(f);
+}
+
+TEST(ProAutoControlMode, BoardResetAndLinkLossKeepTheResolvedMode) {
+  FakeBoard board;
+  auto pro = auto_board(board, firmware_20009());
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  // a board reset (open loop again): re-entered with 3 frames, neutral first
+  auto n = pro->board_info().ready_count;
+  board.reset_board(1500);
+  // frames sent before the reset was noticed are the old command; from the
+  // gate closing on, everything up to the re-entry has to be neutral
+  const auto t0 = std::chrono::steady_clock::now();
+  while (pro->board_info().ready && std::chrono::steady_clock::now() - t0 < 1500ms) {
+    std::this_thread::sleep_for(5ms);
+  }
+  ASSERT_FALSE(pro->board_info().ready);
+  board.clear();
+  std::atomic<bool> done{false};
+  std::thread cmd([&] { while (!done) drive(*pro, 0.5, 0.0, 0.0, 50ms); });
+  bool ready = wait_board_ready(*pro, 8000ms, n);
+  done = true;
+  cmd.join();
+  ASSERT_TRUE(ready);
+  auto f = board.frames();
+  EXPECT_EQ(count_cmd(f, 240, 1), 3);
+  EXPECT_EQ(count_cmd(f, 240, 0), 0);
+  expect_neutral_until_last_240(f);
+  EXPECT_EQ(board.drive_mode(), 2);
+  EXPECT_TRUE(pro->control_mode_auto());
+  EXPECT_NE(pro->board_info().mode_source.find("auto: FW 20009"), std::string::npos);
+  // a link loss while driving: the board stayed in closed loop, nothing re-armed
+  n = pro->board_info().ready_count;
+  board.set_mode(FakeBoard::SILENT);
+  drive(*pro, 0.5, 0.0, 0.0, 400ms);
+  ASSERT_FALSE(pro->is_connected());
+  board.clear();
+  board.resume();
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms, n));
+  EXPECT_EQ(count_cmd(board.frames(), 240), 0);
+  EXPECT_EQ(pro->board_info().mode_active, RoverRobotics::PRO_FIRMWARE_CLOSED_LOOP);
+  // an explicit open_loop set at run time survives the next board reset
+  stop(*pro);
+  ASSERT_TRUE(pro->set_control_mode(RoverRobotics::PRO_OPEN_LOOP).ok);
+  ASSERT_EQ(board.drive_mode(), 0);
+  n = pro->board_info().ready_count;
+  board.clear();
+  board.reset_board(1500);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms, n));
+  EXPECT_EQ(count_cmd(board.frames(), 240), 0);
+  EXPECT_EQ(board.drive_mode(), 0);
+  EXPECT_EQ(pro->board_info().mode_active, RoverRobotics::PRO_OPEN_LOOP);
+  EXPECT_FALSE(pro->control_mode_auto());
+}
+
+TEST(ProAutoControlMode, A20009BoardWithoutTheClosedLoopBitsStaysOpenLoop) {
+  FakeBoard board;
+  auto fw = firmware_20009();
+  fw.caps2 &= static_cast<uint16_t>(~ProBoardInfo::CAP2_CLOSED_LOOP_V2);
+  auto pro = auto_board(board, fw);
+  ASSERT_TRUE(wait_board_ready(*pro, 8000ms));
+  drive(*pro, 0.0, 0.0, 0.0, 300ms);
+  const auto b = pro->board_info();
+  EXPECT_EQ(b.layout, 0x0130);
+  EXPECT_EQ(b.mode_requested, RoverRobotics::PRO_OPEN_LOOP);
+  EXPECT_EQ(b.mode_active, RoverRobotics::PRO_OPEN_LOOP);
+  EXPECT_TRUE(b.mode_error.empty()) << b.mode_error;
+  EXPECT_NE(b.mode_source.find("lacks the closed-loop bits"), std::string::npos) << b.mode_source;
+  EXPECT_EQ(count_cmd(board.frames(), 240, 1), 0);
+  EXPECT_EQ(board.drive_mode(), 0);
+}
+
 TEST(ProFw20009, CounterHelpers) {
   unsigned long total = 0;
   RoverRobotics::ProFw20009::unwrap(250, 3, 8, total);
