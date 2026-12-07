@@ -825,7 +825,7 @@ Whatever the mode, the board's communication watchdog stops the tracks about 0.3
 | ``control_mode`` | See *Control modes*. Settable at run time, robot stopped. |
 | ``max_velocity_step`` | Largest drop in commanded speed per 50 ms when slowing or reversing. ``0.2`` = 4 m/s², so reversals are quick but not instant. ``0`` = unlimited. |
 | ``max_linear_acceleration`` / ``max_angular_acceleration`` / ``max_angular_deceleration`` | Ramp limits: 1.5 m/s² when speeding up, 15.0 rad/s² while a turn builds up, and ``0`` (unlimited) when a turn slows or reverses, so the robot stops turning as soon as you let go. ``0`` = unlimited. Settable at run time. |
-| ``speed_ceiling_enabled``, ``linear_top_speed``, ``angular_top_speed`` | Driver speed ceiling (1.5 m/s, 4.84 rad/s when enabled). The current file has the ceiling **off** for tuning; release values TBD. |
+| ``speed_ceiling_enabled``, ``linear_top_speed``, ``angular_top_speed`` | Driver speed ceiling on every ``cmd_vel`` source: 1.5 m/s and 4.84 rad/s. ``speed_ceiling_enabled: false`` lifts it, for tuning runs only. |
 | ``pro_setpoint_dither`` | ``firmware_closed_loop`` only (start-up only). The board takes whole command bytes, 0.020 m/s per track, so slow turns on the spot are rounded (0.1 rad/s asks for 0.020 m/s per track instead of 0.030). ``true`` carries the rounding left-over to the next frame, so the bytes alternate (for example 0.02 / 0.04 m/s) and the average is the commanded speed. Default ``false`` until it is tested on the ground. |
 | ``pro_bytes_per_mps`` | Closed-loop speed range in ``firmware_closed_loop`` (start-up only). ``0`` = 50 bytes per m/s (2.5 m/s at full command). ``40`` gives 3.1 m/s. Below 47 needs FW 20007 or later. Open loop and host closed loop always use 50. |
 | ``fw.*`` | Firmware controller parameters, in firmware units (gains, feedforward, setpoint slews, speed-sensor timeouts, …). Written to the board's RAM at every start and after every board reset, then read back; a value outside the board's own range is not written and gives an ERROR. Live: ``ros2 param set /roverrobotics_driver fw.kp 180`` (robot stopped). |
@@ -839,7 +839,7 @@ Whatever the mode, the board's communication watchdog stops the tracks about 0.3
 | ``tracking_*``, ``stall_*``, ``monitor_settle_s`` | Tracking and stall monitor, every mode: a WARN when a track runs far from its command, or is commanded but not moving (blocked track, open-loop dead band). Report only. |
 | ``stall_action`` | ``warn`` (default) or ``stop``: on a stall the command ramps to zero and the robot ignores commands until they return to zero. |
 | ``open_loop_ff`` | Open loop only: adds the static friction term ``host_ff.ks_*`` to small commands so they clear the dead band. |
-| ``pro_poll_rate_hz`` and ``pro_poll_*`` | Serial frames per second and how they are shared between registers. Keep ``pro_poll_rate_hz`` between 20 and 150; the board answers about 245 frames/s. The file has 150 for tuning; 110 meets the open-loop targets (release value TBD). |
+| ``pro_poll_rate_hz`` and ``pro_poll_*`` | Serial frames per second and how they are shared between registers. Keep ``pro_poll_rate_hz`` between 20 and 150; the board answers about 245 frames/s. The file has 110, which meets the open-loop targets; use 150 for closed-loop tuning runs so ``~/controller_state`` refreshes fast enough. |
 | ``thermal_warn_c`` / ``thermal_error_c`` / ``fan_fault_s`` | FW 20007 and later: temperature WARN / ERROR thresholds (45 / 55 °C) and how long the fan may lag its command before an ERROR. |
 | ``trim_topic`` | Runtime steering trim, ``/trim_event``. |
 
@@ -882,7 +882,7 @@ The PS5 features below are switched on in the ``ps5_features`` block of ``topics
 - **Speed LEDs** (``ps5_speed_leds``): the player LEDs show the linear speed step. With ``speed_leds_flash`` they blink off once when a step up is refused at the ceiling.
 - **Dropped-controller stop** (``ps5_drop_stop``): a controller that falls (free fall for 120 ms, or a hard impact from calm) triggers the software emergency stop, a strong rumble and a log line with the measured values. Shaking the controller while driving does not trigger it. Release with Circle as usual. It reads the controller's motion sensors; if the log says ``drop stop off: cannot read …``, give the robot user access to the controller's input devices (the ``input`` group).
 
-The D-pad step sizes and ceilings in ``pro_config.yaml`` (``lin_increment``, ``ang_increment``, ``max_lin_speed``, ``max_ang_speed``, ``start_*_throttle``) currently carry tuning values with the ceilings raised to the Pro's rated 2.5 m/s; the release values are TBD.
+The D-pad step sizes and ceilings are in the ``joy_manager`` block of ``pro_config.yaml`` (``lin_increment``, ``ang_increment``, ``max_lin_speed``, ``max_ang_speed``, ``start_*_throttle``): full stick reaches at most 1.10 m/s and 4.84 rad/s from the pad.
 
 ### Tuning
 

@@ -86,9 +86,9 @@ roverrobotics_driver:
     # An empty list ([""]) disables it.
     nav2_node_patterns: ["controller_server", "velocity_smoother", "bt_navigator"]
     # nav2_check_topics: ["/cmd_vel_nav"]
-    speed_ceiling_enabled: false  # TUNING: no top-speed ceilings (was true); restore after tuning
-    linear_top_speed: 1.5         # used again once speed_ceiling_enabled is true
-    angular_top_speed: 4.84       # used again once speed_ceiling_enabled is true
+    speed_ceiling_enabled: true   # false lifts both top-speed ceilings (tuning runs only)
+    linear_top_speed: 1.5         # m/s, every cmd_vel source (with speed_ceiling_enabled)
+    angular_top_speed: 4.84       # rad/s, every cmd_vel source (with speed_ceiling_enabled)
     max_linear_acceleration: 1.5  # m/s^2 when speeding up (0 = unlimited)
     max_angular_acceleration: 15.0 # rad/s^2 when a turn builds up (0 = unlimited); was 6, raised so turns build up fast
     max_angular_deceleration: 0.0  # rad/s^2 when a turn slows or reverses (0 = unlimited); 8 added 0.2-0.5 s to every turn stop, 20 still left an arc when going from a turn to straight (teleop tests)
@@ -131,7 +131,7 @@ roverrobotics_driver:
     # Per-register targets: if they add up to more than the frame rate all are
     # slowed by the same factor; spare frames go to the RPM registers. Out-of-range
     # values fall back to the default with a WARN; the plan is logged once at INFO.
-    pro_poll_rate_hz: 150.0       # TUNING: 150 for tuning runs (telemetry needs it in firmware closed loop); 110 meets the open-loop targets
+    pro_poll_rate_hz: 110.0       # meets the open-loop targets; 150 for closed-loop tuning runs (telemetry)
     pro_poll_rpm_hz: 30.0         # wheel RPM regs 2 and 4, each (odometry ignores RPM older than 3 periods)
     pro_poll_flipper_hz: 10.0     # flipper angle 46 and pots 6, 8, each
     pro_poll_current_hz: 5.0      # motor currents 10, 12, each
@@ -376,9 +376,9 @@ roverrobotics_driver:
 joy_manager:
   ros__parameters:
     lin_increment: 0.22
-    ang_increment: 0.44           # TUNING: bigger D-pad turn steps so 13.7 rad/s is reachable (was 0.22)
-    max_lin_speed: 2.5            # TUNING: pad ceiling raised to the Pro's rated 2.5 m/s (was 1.10)
-    max_ang_speed: 13.7           # TUNING: pad ceiling = 2.5 m/s per track / 0.1825 m (was 4.84)
+    ang_increment: 0.22
+    max_lin_speed: 1.10
+    max_ang_speed: 4.84
     start_lin_throttle: 0.66
     start_ang_throttle: 1.1
     # Flipper on the right stick (angular.y). Not scaled by the D-pad turn throttle.
