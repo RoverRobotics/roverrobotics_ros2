@@ -184,6 +184,7 @@ class RobotDriver : public rclcpp::Node {
   unsigned int odom_stale_rpm_run_ = 0;     // ... in a row
   /* FW 20004+: parameter bridge, firmware closed loop, telemetry */
   ProControlMode pro_control_mode_ = PRO_OPEN_LOOP;
+  bool pro_control_mode_auto_ = false;  // control_mode auto (by firmware layout)
   bool allow_firmware_param_save_ = false;
   bool allow_firmware_protection_params_ = false;
   ProHostFeedforward host_ff_;
@@ -197,6 +198,7 @@ class RobotDriver : public rclcpp::Node {
   std::string board_reason_logged_;
   std::string board_sync_error_logged_;
   std::string board_mode_error_logged_;
+  std::string board_mode_source_logged_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr save_fw_params_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr factory_reset_fw_params_service_;
   rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr

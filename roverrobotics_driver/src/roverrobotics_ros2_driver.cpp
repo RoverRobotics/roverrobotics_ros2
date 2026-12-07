@@ -369,17 +369,28 @@ RobotDriver::RobotDriver() : Node("roverrobotics", rclcpp::NodeOptions().use_int
 
   // Init Pid
   if (robot_type_ == "pro") {
-    /* the Pro has three modes; the board's own controller needs FW 20004+ */
-    if (!parse_pro_control_mode(control_mode_name_, pro_control_mode_)) {
+    /* the Pro has three modes; the board's own controller needs FW 20004+.
+     * "auto" (the shipped value): firmware_closed_loop on FW 20009, open_loop
+     * on older firmware, decided when the board's parameter layout is read */
+    pro_control_mode_auto_ = control_mode_name_ == "auto";
+    if (pro_control_mode_auto_) {
+      pro_control_mode_ = PRO_OPEN_LOOP;
+    } else if (!parse_pro_control_mode(control_mode_name_, pro_control_mode_)) {
       RCLCPP_ERROR(get_logger(),
-                   "control_mode '%s' is not firmware_closed_loop, host_closed_loop "
+                   "control_mode '%s' is not auto, firmware_closed_loop, host_closed_loop "
                    "or open_loop: using open_loop", control_mode_name_.c_str());
       pro_control_mode_ = PRO_OPEN_LOOP;
     }
     control_mode_ = pro_control_mode_ == PRO_HOST_CLOSED_LOOP ? Control::INDEPENDENT_WHEEL
                                                               : Control::OPEN_LOOP;
-    RCLCPP_INFO(get_logger(), "Rover Pro control mode %s",
-                pro_control_mode_name(pro_control_mode_));
+    if (pro_control_mode_auto_) {
+      RCLCPP_INFO(get_logger(), "Rover Pro control mode auto: firmware_closed_loop on FW "
+                                "20009 (layout 0x0130), open_loop on older firmware; "
+                                "decided when the board is identified");
+    } else {
+      RCLCPP_INFO(get_logger(), "Rover Pro control mode %s (configured)",
+                  pro_control_mode_name(pro_control_mode_));
+    }
     if (pro_control_mode_ == PRO_HOST_CLOSED_LOOP) {
       RCLCPP_INFO(get_logger(), "PID is at P:%.4f I:%.4f D:%.4f", pi_p_, pi_i_, pi_d_);
     } else if (pro_control_mode_ == PRO_FIRMWARE_CLOSED_LOOP) {
@@ -922,6 +933,7 @@ void RobotDriver::publish_diagnostics() {
       const ProBoardInfo board = pro->board_info();
       status.values.push_back(kv("control_mode", pro_control_mode_name(board.mode_requested)));
       status.values.push_back(kv("control_mode_active", pro_control_mode_name(board.mode_active)));
+      status.values.push_back(kv("control_mode_source", board.mode_source));
       if (board.applicable) {
         status.values.push_back(kv("board_phase", ProBoardInfo::phase_name(board.phase)));
         status.values.push_back(kv("board_ready", board.ready ? "true" : "false"));
@@ -1991,7 +2003,11 @@ void RobotDriver::setup_pro_fw_params() {
                 host_ff_.kv_l, host_ff_.kv_r);
   }
   /* before identification this only records the choice */
-  pro->set_control_mode(pro_control_mode_);
+  if (pro_control_mode_auto_) {
+    pro->set_control_mode_auto();
+  } else {
+    pro->set_control_mode(pro_control_mode_);
+  }
 
   save_fw_params_service_ = create_service<std_srvs::srv::Trigger>(
       "~/save_firmware_params",
@@ -2085,22 +2101,25 @@ rcl_interfaces::msg::SetParametersResult RobotDriver::on_pro_parameters(
       RCLCPP_WARN(get_logger(), "allow_firmware_param_save is now %s",
                   allow_firmware_param_save_ ? "true" : "false");
     } else if (name == "control_mode") {
-      ProControlMode mode;
+      ProControlMode mode = PRO_OPEN_LOOP;
+      const bool automatic = p.get_type() == rclcpp::ParameterType::PARAMETER_STRING &&
+                             p.as_string() == "auto";
       if (p.get_type() != rclcpp::ParameterType::PARAMETER_STRING ||
-          !parse_pro_control_mode(p.as_string(), mode)) {
-        fail("control_mode is firmware_closed_loop, host_closed_loop or open_loop");
+          (!automatic && !parse_pro_control_mode(p.as_string(), mode))) {
+        fail("control_mode is auto, firmware_closed_loop, host_closed_loop or open_loop");
         break;
       }
       if (!pro) {
         fail("control_mode can only change at run time on the Rover Pro");
         break;
       }
-      const ProFwResult r = pro->set_control_mode(mode);
+      const ProFwResult r = automatic ? pro->set_control_mode_auto() : pro->set_control_mode(mode);
       if (!r.ok) {
         fail(r.message);
         break;
       }
-      pro_control_mode_ = mode;
+      pro_control_mode_auto_ = automatic;
+      pro_control_mode_ = pro->board_info().mode_requested;
       RCLCPP_INFO(get_logger(), "control_mode: %s", r.message.c_str());
     } else if (name == "allow_firmware_protection_params") {
       fail("allow_firmware_protection_params is read at start only; restart to change it");
@@ -2507,6 +2526,11 @@ void RobotDriver::board_tick(ProProtocolObject *pro) {
     RCLCPP_ERROR(get_logger(), "%s", b.mode_error.c_str());
   }
   board_mode_error_logged_ = b.mode_error;
+  if (b.mode_source != board_mode_source_logged_) {
+    board_mode_source_logged_ = b.mode_source;
+    RCLCPP_INFO(get_logger(), "control mode %s: %s", pro_control_mode_name(b.mode_requested),
+                b.mode_source.c_str());
+  }
   if (!b.applicable) return;
   /* the board's own bounds replace the compiled table where they differ */
   if (b.bounds_from_board && !fw_ranges_from_board_) {
@@ -2801,6 +2825,7 @@ void RobotDriver::publish_controller_diagnostics() {
   }
   v.push_back(kv("control_mode", pro_control_mode_name(b.mode_requested)));
   v.push_back(kv("control_mode_active", pro_control_mode_name(b.mode_active)));
+  v.push_back(kv("control_mode_source", b.mode_source));
   v.push_back(kv("closed_loop_confirmed", b.closed_loop_confirmed ? "true" : "false"));
   v.push_back(kv("drive_mode", num(b.drive_mode)));
   v.push_back(kv("reg50_closed_loop_request", num(b.reg50)));

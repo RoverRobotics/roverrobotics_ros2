@@ -2712,6 +2712,7 @@ void ProProtocolObject::board_reset() {
   next.flipper_offset_target = board_.flipper_offset_target;
   next.mode_requested = board_.mode_requested;
   next.mode_active = board_.mode_active;
+  next.mode_source = board_.mode_source;
   next.ready_count = board_.ready_count;
   next.writes_ok = board_.writes_ok;
   next.writes_failed = board_.writes_failed;
@@ -2731,6 +2732,7 @@ void ProProtocolObject::board_reset() {
   if (!applicable) {
     board_set_phase(ProBoardInfo::PHASE_NONE, "");
     if (resolved) {
+      board_resolve_auto_mode();  // no layout: open_loop
       if (board_.mode_requested == PRO_FIRMWARE_CLOSED_LOOP) {
         board_.mode_active = PRO_OPEN_LOOP;
         board_.mode_error =
@@ -2799,6 +2801,7 @@ void ProProtocolObject::board_caps() {
       // reg 84 promised reg 100 but it is not there: nothing to wait for
       board_.applicable = false;
       board_set_phase(ProBoardInfo::PHASE_NONE, "");
+      board_resolve_auto_mode();  // no layout: open_loop
       if (board_.mode_requested == PRO_FIRMWARE_CLOSED_LOOP) {
         board_.mode_active = PRO_OPEN_LOOP;
         board_.mode_error =
@@ -2885,6 +2888,8 @@ void ProProtocolObject::board_boot() {
       }
       op_call(next, [this] {
         board_.layout_error.clear();
+        // control_mode auto: the mode for this layout, before the mode step
+        board_resolve_auto_mode();
         const int count = pro_fw_param_count(board_.layout);
         if (count > 0 && board_.param_count != count) {
           // a different table: the bounds come from it (or the board) again
@@ -3621,8 +3626,65 @@ ProFwResult ProProtocolObject::fw_factory_reset() {
   return run_job(lock, JOB_DEFAULTS, 0, 0, board_.mode_active);
 }
 
+ProControlMode pro_auto_control_mode(long layout, long caps2, std::string &why) {
+  const long cl_bits = ProBoardInfo::CAP2_CLOSED_LOOP_V2 | ProBoardInfo::CAP2_LOOP_TELEMETRY;
+  if (layout == PRO_FW_PARAM_LAYOUT_0130) {
+    if (caps2 > 0 && !(caps2 & 0x8000) && (caps2 & cl_bits) == cl_bits) {
+      why = "auto: FW 20009 (layout 0x0130): firmware_closed_loop";
+      return PRO_FIRMWARE_CLOSED_LOOP;
+    }
+    why = strf("auto: FW 20009 (layout 0x0130) but reg 100 = 0x%04lx lacks the closed-loop "
+               "bits 1 and 2: open_loop", caps2 & 0xFFFF);
+    return PRO_OPEN_LOOP;
+  }
+  if (layout < 0 || layout == 0x8000) {
+    why = "auto: open_loop until the board's parameter layout (reg 102) is read; "
+          "firmware without one stays open_loop";
+  } else {
+    why = strf("auto: %s (layout 0x%04lx): open_loop; firmware_closed_loop is the "
+               "default on FW 20009 only", pro_fw_layout_firmware(layout), layout & 0xFFFF);
+  }
+  return PRO_OPEN_LOOP;
+}
+
+void ProProtocolObject::board_resolve_auto_mode() {
+  if (!auto_mode_) return;
+  std::string why;
+  const ProControlMode mode = pro_auto_control_mode(board_.layout, board_.caps2, why);
+  board_.mode_source = why;
+  if (mode == board_.mode_requested) return;
+  // the board gate is closed (motors neutral) while the layout is read; the
+  // mode step that follows (board_mode) enters or leaves the closed loop
+  board_.mode_requested = mode;
+  board_.mode_active = mode;
+  board_.mode_error.clear();
+  apply_pid_mode();
+}
+
+bool ProProtocolObject::control_mode_auto() {
+  std::lock_guard<std::mutex> lock(robotstatus_mutex_);
+  return auto_mode_;
+}
+
+ProFwResult ProProtocolObject::set_control_mode_auto() {
+  std::unique_lock<std::mutex> lock(robotstatus_mutex_);
+  // reg 102 of this board once read (board_identified resets it to -1);
+  // before that open loop, and the layout read during the boot resolves it
+  std::string why;
+  const ProControlMode mode =
+      pro_auto_control_mode(board_.applicable ? board_.layout : -1, board_.caps2, why);
+  return set_control_mode_locked(lock, mode, true, why);
+}
+
 ProFwResult ProProtocolObject::set_control_mode(ProControlMode mode) {
   std::unique_lock<std::mutex> lock(robotstatus_mutex_);
+  return set_control_mode_locked(
+      lock, mode, false, strf("control_mode %s (configured)", pro_control_mode_name(mode)));
+}
+
+ProFwResult ProProtocolObject::set_control_mode_locked(std::unique_lock<std::mutex> &lock,
+                                                       ProControlMode mode, bool automatic,
+                                                       const std::string &why) {
   const bool fw_cl = mode == PRO_FIRMWARE_CLOSED_LOOP;
   const bool resolved = fw_.state == ProFirmwareInfo::RESOLVED;
   if (fw_cl && resolved && !board_.applicable) {
@@ -3639,10 +3701,12 @@ ProFwResult ProProtocolObject::set_control_mode(ProControlMode mode) {
     return fw_fail("firmware_closed_loop refused: " + board_.layout_error);
   }
   // A/B runs switch modes at run time; only ever from standstill
-  std::string why;
-  if (resolved && mode != board_.mode_active && !stationary(why)) {
-    return fw_fail(why + "; the control mode changes only while the robot is stopped");
+  std::string moving;
+  if (resolved && mode != board_.mode_active && !stationary(moving)) {
+    return fw_fail(moving + "; the control mode changes only while the robot is stopped");
   }
+  auto_mode_ = automatic;
+  board_.mode_source = why;
   const bool cl_change = fw_cl != board_closed_loop_wanted();
   if (!board_.applicable || board_.phase != ProBoardInfo::PHASE_READY || !cl_change) {
     board_.mode_requested = mode;

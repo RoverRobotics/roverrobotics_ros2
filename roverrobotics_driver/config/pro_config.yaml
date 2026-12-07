@@ -26,6 +26,10 @@ roverrobotics_driver:
     # Control mode; ros2 param set control_mode <mode> switches at run time (robot
     # stopped only; into/out of firmware_closed_loop sends 3x 240/1 or 240/0 and waits
     # for reg 110). All three send 125 + 50 bytes per m/s per side.
+    #   auto                 (shipped) firmware_closed_loop on FW 20009 (layout 0x0130),
+    #                        open_loop on 20008 and older; decided each time the board's
+    #                        layout is read, before the board is ready (motors neutral).
+    #                        Never host_closed_loop. Any other value here wins over it.
     #   open_loop            bytes are open-loop duty (8 duty per byte)
     #   host_closed_loop     the driver's per-side PID on regs 2/4 (motor_control_*_gain,
     #                        host_ff.*). TRACTION_CONTROL, INDEPENDENT_WHEEL and
@@ -42,7 +46,7 @@ roverrobotics_driver:
     # 0.16 m/s before a track moves) decide the actual speed. While the board runs
     # open loop /diagnostics stays WARN "speed not regulated: commanded and actual
     # speed can differ" with speed_regulated: false.
-    control_mode: "open_loop"
+    control_mode: "auto"
     # firmware_closed_loop range (start-up only). 0 = 50 bytes per m/s with fw.sp_scale
     # as configured below (125 bytes = 2.5 m/s at 2817). > 0 = this many bytes per m/s:
     # fw.sp_scale is replaced by 140850 / pro_bytes_per_mps and the driver maps m/s to

@@ -214,6 +214,14 @@ enum ProControlMode {
   PRO_FIRMWARE_CLOSED_LOOP = 2
 };
 const char *pro_control_mode_name(ProControlMode mode);
+/*
+ * control_mode "auto": the mode for a board with this parameter layout (reg 102,
+ * -1 = not read) and reg 100 (caps2). firmware_closed_loop on FW 20009 (layout
+ * 0x0130) when reg 100 has the closed-loop bits, open_loop everywhere else
+ * (20008 and older, unknown or unread layout). Never host_closed_loop. why says
+ * which and why, for the log and /diagnostics.
+ */
+ProControlMode pro_auto_control_mode(long layout, long caps2, std::string &why);
 
 /*
  * host_closed_loop feedforward, in the firmware's units so a value carries
@@ -652,6 +660,9 @@ struct RoverRobotics::ProBoardInfo {
   bool bounds_from_board = false;
   ProControlMode mode_requested = PRO_OPEN_LOOP;
   ProControlMode mode_active = PRO_OPEN_LOOP;  // after the capability check
+  /* why mode_requested is what it is: "control_mode <name> (configured)" or
+   * "auto: ..." (pro_auto_control_mode) */
+  std::string mode_source;
   bool closed_loop_confirmed = false;  // reg 110 = 2 seen after entry
   std::string mode_error;  // e.g. firmware_closed_loop not supported
   std::string sync_error;  // configured values the board did not take
@@ -907,6 +918,16 @@ class RoverRobotics::ProProtocolObject
    * waits for reg 110 to confirm (robot stationary).
    */
   ProFwResult set_control_mode(ProControlMode mode);
+  /*
+   * control_mode "auto": the mode follows the board's parameter layout
+   * (pro_auto_control_mode), re-resolved every time the layout is read (start,
+   * board reset, link loss), before the board is ready, through the same mode
+   * step as set_control_mode. Until the layout is read: open_loop. At run time
+   * it is a set_control_mode of the resolved mode (robot stationary). A later
+   * set_control_mode() turns auto off.
+   */
+  ProFwResult set_control_mode_auto();
+  bool control_mode_auto();
   /* the configured value per parameter id, -1 = leave the board's value;
    * written (only where the board differs) every time the board becomes
    * ready: at start, after a board reset and after a link loss */
@@ -1099,6 +1120,10 @@ class RoverRobotics::ProProtocolObject
   /* "fw.sp_accel = 0: FW 20007 no longer accepts 0 (off) ..." or "" */
   std::string layout_hint(int id, long value) const;
   bool board_closed_loop_wanted() const;
+  /* control_mode auto: resolve against the layout just read (poll thread) */
+  void board_resolve_auto_mode();
+  ProFwResult set_control_mode_locked(std::unique_lock<std::mutex> &lock, ProControlMode mode,
+                                      bool automatic, const std::string &why);
   void leave_closed_loop_on_exit();
   /* the control loop's record for open_loop / host_closed_loop */
   ProControllerState host_state_;
@@ -1243,6 +1268,7 @@ class RoverRobotics::ProProtocolObject
   std::array<long, 4> speed_raw_{};  // regs 116..122 as received
   std::chrono::steady_clock::time_point oc_since_t_{};
   bool closed_loop_matched_ = false;
+  bool auto_mode_ = false;  // control_mode auto (pro_auto_control_mode)
   bool setpoint_dither_ = false;
   std::array<double, 2> dither_carry_{};  // bytes, per side
   std::array<int, 2> dither_sign_{};
