@@ -38,6 +38,8 @@ _DS5_F0_LEFT_TRIGGER = 0x08
 _DS5_F1_LIGHTBAR = 0x04
 _DS5_F1_PLAYER_LEDS = 0x10
 _DS5_F2_VIBRATION2 = 0x04        # newer firmware ignores the v1 bit
+_DS5_F2_LIGHTBAR_SETUP = 0x02     # lightbar_setup byte valid
+_DS5_LIGHTBAR_SETUP_LIGHT_OUT = 0x02  # ends the connect animation; until then the pad ignores colours
 
 def blink_on(blink, now):
     # blink is a rate in Hz, or a repeating on/off pattern in seconds for a
@@ -75,6 +77,36 @@ def read_pad_battery():
 TRIGGER_OFF = 0
 TRIGGER_RESIST = 1   # params: start 0-9, strength 0-8
 TRIGGER_WALL = 2     # params: start 0-9, end 0-9, strength 0-8
+# The DualSense's own zoned effects. Each trigger block in the output report is
+# 11 bytes (left at offset 21, right at 10 of the common part): byte 0 the mode,
+# bytes 1-10 its parameters. Zones are tenths of the trigger travel, 0 = released.
+TRIGGER_WEAPON = 0x25      # resistance from one zone that gives way at another: a click
+TRIGGER_VIBRATION = 0x26   # a buzz in the trigger from a zone onwards
+
+
+def weapon_params(start, end, strength):
+    # 0x25: bytes 1-2 = little-endian u16 with bit `start` and bit `end` set,
+    # byte 3 = strength - 1 (3 bits), rest 0. start 2-7, end start+1..8, strength 1-8.
+    start = max(2, min(7, int(start)))
+    end = max(start + 1, min(8, int(end)))
+    strength = max(1, min(8, int(strength)))
+    zones = (1 << start) | (1 << end)
+    return (zones & 0xff, zones >> 8, strength - 1)
+
+
+def vibration_params(position, amplitude, frequency):
+    # 0x26: bytes 1-2 = little-endian u16, bit i set for every zone i >= position;
+    # bytes 3-6 = little-endian u32 holding amplitude - 1 in 3 bits per active zone
+    # (zone i at bit 3*i); bytes 7-8 = 0; byte 9 = frequency in Hz.
+    position = max(0, min(9, int(position)))
+    level = (max(1, min(8, int(amplitude))) - 1) & 0x07
+    active, amps = 0, 0
+    for i in range(position, 10):
+        active |= 1 << i
+        amps |= level << (3 * i)
+    return (active & 0xff, active >> 8, amps & 0xff, (amps >> 8) & 0xff,
+            (amps >> 16) & 0xff, (amps >> 24) & 0xff, 0, 0,
+            max(1, min(255, int(frequency))))
 
 _EVIOCSFF = 0x40304580   # _IOW('E', 0x80, struct ff_effect), 48 bytes
 _EV_FF = 0x15
@@ -143,6 +175,7 @@ class PadFeedback:
         self._fd = None
         self._ff = None
         self._seq = 0
+        self._setup_pending = False
         self._warned = False
         self._last_write = 0.0
         self._last_buf = None
@@ -273,7 +306,7 @@ class PadFeedback:
         c[8], c[9] = blink if blink else (0, 0)   # on / off, units of 10 ms; 0/0 = steady
         return c
 
-    def _common_ds5(self, rgb, strong, weak, triggers, player_leds):
+    def _common_ds5(self, rgb, strong, weak, triggers, player_leds, setup=False):
         c = bytearray(47)
         c[0] = _DS5_F0_VIBRATION | _DS5_F0_HAPTICS_SELECT
         c[1] = _DS5_F1_LIGHTBAR | _DS5_F1_PLAYER_LEDS
@@ -287,8 +320,13 @@ class PadFeedback:
                 c[base] = mode
                 for i, p in enumerate(params[:10]):
                     c[base + 1 + i] = int(p) & 0xff
-        # no lightbar_setup here: 0x02 means fade the light OUT, and the driver
-        # already clears the Bluetooth startup animation when the pad connects
+        # lightbar_setup LIGHT_OUT ends the pad's own connect animation (the blue light);
+        # until a report carries it the pad ignores lightbar colours. hid-playstation sends
+        # it when the pad connects, but not on every kernel (seen on the Jetson 2026-11-24:
+        # blue all session over Bluetooth), so the first report after opening sends it too.
+        if setup:
+            c[38] |= _DS5_F2_LIGHTBAR_SETUP
+            c[41] = _DS5_LIGHTBAR_SETUP_LIGHT_OUT
         c[43] = player_leds
         c[44], c[45], c[46] = rgb
         return c
@@ -306,7 +344,7 @@ class PadFeedback:
             buf[1] = 0xc0            # hw_control: HID | CRC32
             buf[3:3 + len(common)] = common
         else:
-            common = self._common_ds5(rgb, strong, weak, triggers, player_leds)
+            common = self._common_ds5(rgb, strong, weak, triggers, player_leds, self._setup_pending)
             if not self._bt:
                 buf = bytearray(48)
                 buf[0] = 0x02
@@ -348,6 +386,7 @@ class PadFeedback:
         if path:
             self._path, self._model, self._bt, self._sysfs = path, model, bt, sysfs
             self._last_buf = None
+            self._setup_pending = model == DS5
             self._logger.info(f'pad feedback: {model} on {path} '
                               f'({"bluetooth" if bt else "usb"}), light bar and rumble')
             return True
@@ -404,6 +443,7 @@ class PadFeedback:
                     if buf != self._last_buf or now - self._last_write > self.KEEPALIVE_S:
                         os.write(self._fd, buf)
                         self._last_write, self._last_buf = now, buf
+                        self._setup_pending = False
             except OSError:
                 if self._last_buf is None and self._sysfs:
                     # it never accepted a single report: not the pad we took it for

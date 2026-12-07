@@ -31,5 +31,8 @@ def generate_launch_description():
                 'max_ang_speed': str(joy_params.get('max_ang_speed', -1.0)),
                 'start_lin_throttle': str(joy_params.get('start_lin_throttle', -1.0)),
                 'start_ang_throttle': str(joy_params.get('start_ang_throttle', -1.0)),
+                'topics_file': str(Path(get_package_share_directory('roverrobotics_driver'), 'config', 'topics_pro.yaml')),
+                'flipper_min_effort': str(joy_params.get('flipper_min_effort', -1.0)),
+                'flipper_max_effort': str(joy_params.get('flipper_max_effort', -1.0)),
             }.items()),
     ])

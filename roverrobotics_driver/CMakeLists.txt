@@ -18,6 +18,7 @@ find_package(nav_msgs REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 #find_package(diagnostic_updater REQUIRED)
 
 #include_directories(include/)
@@ -63,6 +64,7 @@ ament_target_dependencies(roverrobotics_driver
   tf2_geometry_msgs
   sensor_msgs
   diagnostic_msgs
+  std_srvs
   #diagnostic_updater
   )
 
@@ -74,6 +76,11 @@ install(DIRECTORY
 
 install(TARGETS
   roverrobotics_driver
+  DESTINATION lib/${PROJECT_NAME})
+
+# one-screen /diagnostics summary: ros2 run roverrobotics_driver rover_pro_doctor
+install(PROGRAMS
+  scripts/rover_pro_doctor
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
@@ -93,6 +100,29 @@ if(BUILD_TESTING)
 
   ament_add_pytest_test(test_configs test/test_configs.py
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+  # Rover Pro reply parser, plus the protocol against a fake board on a pty
+  ament_add_gtest(test_protocol_pro
+    test/test_protocol_pro.cpp
+    library/librover/src/protocol_pro.cpp
+    library/librover/src/comm_serial.cpp
+    library/librover/src/utils.cpp
+    TIMEOUT 900)  # ~400 s on a CI runner: the fake-board pty tests run in real time
+  target_include_directories(test_protocol_pro PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/library/librover/include)
+  # Rover Pro /diagnostics: one fault-injection test per catalogue row
+  ament_add_gtest(test_pro_diagnostics
+    test/test_pro_diagnostics.cpp
+    library/librover/src/protocol_pro.cpp
+    library/librover/src/comm_serial.cpp
+    library/librover/src/utils.cpp
+    TIMEOUT 120)
+  target_include_directories(test_pro_diagnostics PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/library/librover/include)
+  set_source_files_properties(test/test_pro_diagnostics.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+  # rover_pro_doctor formatting, offline
+  ament_add_pytest_test(test_rover_pro_doctor test/test_rover_pro_doctor.py TIMEOUT 60
+    ENV PYTHONDONTWRITEBYTECODE=1)
 endif()
 
 ament_package()
