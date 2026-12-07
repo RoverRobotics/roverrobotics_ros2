@@ -165,6 +165,13 @@ class ProHoldTimer {
 
 /* ---- firmware identity (shared with ~/firmware_info and ~/get_robot_info) ---- */
 
+/* the driver's read-only firmware_version parameter: "2.0.9" for BuildNO
+ * 20009, "1.0.9" / "2.0.0" / "2.0.2" for the older families; empty until the
+ * build is identified or when the board reports no version */
+inline std::string pro_firmware_version_param(const ProFirmwareInfo &info) {
+  return info.state == ProFirmwareInfo::RESOLVED ? info.version() : std::string();
+}
+
 inline std::vector<std::pair<std::string, std::string>> pro_firmware_values(
     const ProFirmwareInfo &info) {
   const bool resolved = info.state == ProFirmwareInfo::RESOLVED;

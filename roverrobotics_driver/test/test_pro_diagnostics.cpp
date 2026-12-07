@@ -1187,3 +1187,29 @@ TEST(ProDiagnostics, Fw20009DiroRateWarnsOnlyWhenConfigured) {
   }
   EXPECT_TRUE(es.at("drive_left").has(WARN, "direction changes per second"));
 }
+
+TEST(ProDiagnostics, FirmwareVersionParameterOnlyOnceIdentified) {
+  ProFirmwareInfo fw;
+  fw.build_no = 20009;
+  fw.family = ProFirmwareInfo::FAMILY_ID_REGS;
+  fw.semver_major = 2;
+  fw.semver_minor = 0;
+  fw.semver_patch = 9;
+  // version registers read, build not identified yet: still empty
+  EXPECT_EQ(pro_firmware_version_param(fw), "");
+  fw.state = ProFirmwareInfo::RESOLVED;
+  EXPECT_EQ(pro_firmware_version_param(fw), "2.0.9");
+  // the families without version registers
+  ProFirmwareInfo old;
+  old.state = ProFirmwareInfo::RESOLVED;
+  old.build_no = 10009;
+  old.family = ProFirmwareInfo::FAMILY_1_0_9;
+  EXPECT_EQ(pro_firmware_version_param(old), "1.0.9");
+  old.family = ProFirmwareInfo::FAMILY_20002;
+  old.build_no = 20002;
+  EXPECT_EQ(pro_firmware_version_param(old), "2.0.2");
+  // an unknown build without version registers
+  old.family = ProFirmwareInfo::FAMILY_UNKNOWN;
+  old.build_no = 40621;
+  EXPECT_EQ(pro_firmware_version_param(old), "");
+}
