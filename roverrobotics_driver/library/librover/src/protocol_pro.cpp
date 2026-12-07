@@ -162,8 +162,8 @@ const ProFwParamSpec PRO_FW_PARAMS_012E[PRO_FW_PARAM_COUNT_012E] = {
 };
 
 // fw_params.c fwp_meta[] of FW 20009 (layout 0x0130): ids 0..45 as 0x012E
-// except the TACH_FAULT_U default (150 -> 400) and CL_FLAGS 0..511 (batch 3b
-// bit 8; bounds only, the layout word is still 0x0130), ids 46..47
+// except the TACH_FAULT_U default (150 -> 400) and CL_FLAGS (default 3 -> 15,
+// bits 2 and 3 on; range 0..511, bit 8 the low-voltage derate), ids 46..47
 // appended
 const ProFwParamSpec PRO_FW_PARAMS[PRO_FW_PARAM_COUNT] = {
     {"kp", "KP", "1e-4 duty/ERPM (default 150 before FW 20008-cl)", 250, 0, 10000, false},
@@ -238,7 +238,7 @@ const ProFwParamSpec PRO_FW_PARAMS[PRO_FW_PARAM_COUNT] = {
      "bit 0 slew-aware integration, 1 start without P (0 = the 20007 rules); FW 20009: "
      "2 stick-slip hold, 3 DIRO glitch filter, 4 thermal derate, 5 battery soft limit, "
      "6 voltage feedforward, 7 Timer4 100 Hz loop, 8 low-voltage derate",
-     3, 0, 511, false},
+     15, 0, 511, false},
     {"flip_ramp", "FLIP_RAMP", "duty/s, open-loop flipper ramp", 248, 50, 2000, false},
     {"bat_ilim_pct", "BAT_ILIM_PCT",
      "% of BAT_OC_TRIP, battery soft limit (used only with CL_FLAGS bit 5)", 80, 50, 95,
@@ -2521,12 +2521,12 @@ bool ProProtocolObject::board_store_fw9(uint8_t reg, long v, bool unsupported) {
     case FW9_PROBE_L:
     case FW9_PROBE_R: f.probe[reg == FW9_PROBE_R] = val; return true;
     case FW9_FLIP_REVERSALS: f.flip_reversals = val; return true;
-    case FW9_LOOP_SAMPLES:  // batch 3c: hi byte carries the MAX6615 reg 0x1C read at boot
+    case FW9_LOOP_SAMPLES:  // hi byte carries the MAX6615 reg 0x1C read at boot
       f.loop_samples = val & 0xFF;
       f.fan_reg1c = (val & 0x4000) ? ((val >> 8) & 0x3F) : -1;
       return true;
-    case FW9_LOWV: f.lowv = val; return true;          // batch 3b
-    case FW9_FAN_TACH: f.fan_tach = val; return true;  // batch 3b
+    case FW9_LOWV: f.lowv = val; return true;
+    case FW9_FAN_TACH: f.fan_tach = val; return true;
     case FW9_DIR_L:
     case FW9_DIR_R: {
       const int side = reg == FW9_DIR_R;
@@ -2598,7 +2598,7 @@ std::string ProFw20009::fan_boot_names(long v) {
   for (int i = 0; i < 8; i++) {
     if (v & (1L << i)) out += (out.empty() ? "" : "|") + std::string(names[i]);
   }
-  if (v & FB_LATE) out += (out.empty() ? "" : "|") + std::string("late_burst");   // batch 3e
+  if (v & FB_LATE) out += (out.empty() ? "" : "|") + std::string("late_burst");
   return out;
 }
 

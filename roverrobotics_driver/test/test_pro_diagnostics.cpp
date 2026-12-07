@@ -1015,8 +1015,8 @@ ProDiagInput healthy_20009() {
   f.probe[0] = f.probe[1] = 0;
   f.flip_reversals = 0;
   f.loop_samples = 100;
-  f.lowv = 1000;                // batch 3b: derate off, voltage ok
-  f.fan_tach = 0x1314;          // batch 3b: tach 0x14, rotation 3 s into the boot burst
+  f.lowv = 1000;                // derate off, voltage ok
+  f.fan_tach = 0x1314;          // tach 0x14, rotation 3 s into the boot burst
   return in;
 }
 
@@ -1036,7 +1036,10 @@ TEST(ProDiagnostics, Fw20009HealthyIsOkWithTheNewKeys) {
   EXPECT_EQ(val(es.at("battery"), "boot_power_bus_path"), "BT-70791C");
   EXPECT_EQ(val(es.at("battery"), "boot_battery_name_a"), "BT-70791C");
   EXPECT_EQ(val(es.at("battery"), "test_hook"), "locked");
-  EXPECT_EQ(val(es.at("controller"), "cl_flags_bits"), "slew_integration|start_without_p");
+  // the FW 20009 default CL_FLAGS 15: bits 0..3
+  EXPECT_EQ(val(es.at("controller"), "cl_flags"), "15");
+  EXPECT_EQ(val(es.at("controller"), "cl_flags_bits"),
+            "slew_integration|start_without_p|stick|dir_glitch");
   EXPECT_EQ(val(es.at("controller"), "loop_samples_per_s"), "100");
   EXPECT_EQ(val(es.at("drive_left"), "diro_changes"), "0");
   EXPECT_EQ(val(es.at("drive_right"), "breakaway_kicks"), "0");
@@ -1067,7 +1070,7 @@ TEST(ProDiagnostics, Fw20009FanRotation) {
   Entries es = once(in);
   EXPECT_STATUS(es.at("thermal"), ERROR, "fan NOT spinning");
   EXPECT_EQ(val(es.at("thermal"), "fan_rotation"), "NOT_SPINNING");
-  in.board.fw9.fan_tach = 0x4000 | 0x0F00 | 0xFF;           // batch 3c: tach unavailable (robot case)
+  in.board.fw9.fan_tach = 0x4000 | 0x0F00 | 0xFF;           // tach unavailable (robot case)
   es = once(in);
   EXPECT_EQ(es.at("thermal").level, OK) << es.at("thermal").message;   // not a fault
   EXPECT_NE(es.at("thermal").message.find("fan speed reading unavailable"), std::string::npos)
@@ -1080,7 +1083,7 @@ TEST(ProDiagnostics, Fw20009FanRotation) {
   EXPECT_EQ(val(es.at("thermal"), "fan_rotation"), "unknown");
   EXPECT_EQ(val(es.at("thermal"), "fan_boot_rotation_s"), "");
   expect_actions(es);
-  // batch 3c: MAX6615 reg 0x1C shown raw (D0..D5), empty when not read
+  // MAX6615 reg 0x1C shown raw (D0..D5), empty when not read
   EXPECT_EQ(val(es.at("thermal"), "fan_chip_reg1c"), "");
   in.board.fw9.fan_reg1c = 0x30;
   es = once(in);
