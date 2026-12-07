@@ -843,7 +843,7 @@ What the shipped ``pro_config.yaml`` gives each firmware:
 ### Updating the firmware
 
 > [!CAUTION]
-> **A PICkit flash erases the board's stored settings table and the flipper calibration offset** (and a serial bootloader, if one was installed). The board then runs on its firmware defaults plus the values the driver writes from ``pro_config.yaml`` at every start, so it drives as configured, but the flipper offset reads "never calibrated". Moving from 1.0.9 to any later build also loses the flipper offset, because the memory layout changed. Flashing over USB with the serial bootloader keeps both; see the firmware repository.
+> **A PICkit flash erases the board's stored settings table and the flipper calibration offset** (and a serial bootloader, if one was installed). The board then runs on its firmware defaults plus the values the driver writes from ``pro_config.yaml`` at every start, so it drives as configured, but the flipper offset reads "never calibrated". Moving from 1.0.9 to any later build also loses the flipper offset, because the memory layout changed. A serial bootloader is expected to keep both, but this is not verified; see the firmware repository.
 
 The full procedure, the bootloader option and how to restore the flipper offset are in the firmware repository's README (*Flashing*). In short, with a PICkit and MPLAB IPE:
 
@@ -852,9 +852,19 @@ The full procedure, the bootloader option and how to restore the flipper offset 
 3. Keep the hex of the build you have now, so you can roll back.
 4. Device **PIC24FJ256GB106**, the board powered by the robot (not by the PICkit), load the release hex, program, then power-cycle the robot. A cold start takes up to about 20 s before the board reports ready; the driver holds the motors until then.
 5. Start the robot software and check the version and source hash (see *Which firmware does my robot run?*) against the release manifest. After a PICkit flash ``rover_pro: firmware`` shows ``NO_TABLE`` and ``DIRTY``: expected, the board runs on defaults plus the values the driver wrote.
-6. Check the flipper angle at a known pose and restore or recalibrate the offset if needed.
+6. Check the flipper angle at a known pose and restore or recalibrate the offset if needed (below).
 
-**Rolling back** from 2.0.9 to 2.0.8-rc2 is safe. With ``control_mode: auto`` the driver selects open loop on 2.0.8 by itself and keeps ``fw.cl_flags`` at 3.
+**Upgrading from 1.0.9 or 2.0.0 (BuildNO 10009).** Those builds store only the flipper angle offset, and a PICkit flash erases it, so the flipper must be recalibrated after the upgrade; nothing else needs migrating. The full guide is in the firmware repository, **[docs/upgrading-to-2.0.9.md](https://github.com/RoverRobotics/roverpro-firmware/blob/release/2.1/docs/upgrading-to-2.0.9.md)** (based on the firmware sources and the release images; not yet confirmed on a robot). In short:
+
+1. **Before flashing**, on the old build: move the flipper until ``angle_deg`` in ``rover_pro: flipper`` reads about 0 (``ros2 run roverrobotics_driver rover_pro_doctor --all``) and mark that pose. The old builds have no register that reports the offset itself.
+2. Flash 2.0.9 with a PICkit as above. ``rover_pro: flipper`` then reports ``flipper offset not calibrated``.
+3. Put the flipper back in the marked pose, robot stopped, and read ``angle_deg`` again. With ``offset_deg`` ``not calibrated``, that angle is the offset; if an offset is already stored, use ``(angle_deg + offset_deg) mod 360``.
+4. Write it: ``ros2 param set /roverrobotics_driver fw.flipper_offset <offset>``. The board stores it in flash at once. Keep ``flipper_offset: -1`` in ``pro_config.yaml`` so the driver leaves the board's value (or set this chassis's value there to have it written at every start).
+5. Check: ``angle_deg`` about 0 at the marked pose and ``offset_deg`` shows the value, also after a power cycle.
+
+The driver has no command for the board's own calibration (cmd 250, three identical frames at neutral); it only writes the offset parameter. The raw-serial calibration is described in the firmware guide.
+
+**Rolling back** from 2.0.9 to 2.0.8-rc2 is safe. With ``control_mode: auto`` the driver selects open loop on 2.0.8 by itself and keeps ``fw.cl_flags`` at 3. Rolling back to 2.0.0 or 1.0.9 needs a PICkit and erases the flipper offset again; recalibrate on the old build (see the firmware guide).
 
 ### Control modes
 
