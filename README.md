@@ -50,6 +50,7 @@ Each section below is collapsed: click ▶ (the "Show …" line under a heading)
 - [Navigation2 and Slam Toolbox](#navigation2-and-slam-toolbox)
 - [Simulation with Gazebo](#simulation-with-gazebo)
 - [Troubleshooting](#troubleshooting)
+- [Release Notes — December 2026](#release-notes--december-2026)
 - [Release Notes — October 2026](#release-notes--october-2026)
 - [Release Notes — September 2026](#release-notes--september-2026)
 
@@ -1542,6 +1543,49 @@ A PS4 controller must reconnect itself: after pairing, press its PS button rathe
 
 </details>
 
+
+## Release Notes — December 2026
+
+<details>
+<summary>Show December 2026 release notes</summary>
+
+This release brings full support for the Rover Pro's power board, firmware 2.0.4 to 2.0.9 (BuildNO 20004 to 20009), and makes the Rover Pro use the board's own closed-loop speed control on firmware 2.0.9. It adds detailed Rover Pro status on ``/diagnostics`` and a one-command health check, a battery voltage that is right and a charging status from the dock, PS5 flipper control, and a set of safety changes: the robot no longer drives off on an old command after a link loss or a board restart, a NaN or out-of-range command stops the robot instead of driving it, and protection limits are never changed without permission. Firmware 2.0.9 itself is released in the [roverpro-firmware](https://github.com/RoverRobotics/roverpro-firmware/releases) repository. Every change was tested in unit tests against a simulated power board and on a Rover Pro on a stand, on concrete and on a rubber mat.
+
+### Highlights
+
+- **Firmware closed loop on 2.0.9, automatically.** ``control_mode: auto`` (the shipped value) runs the board's own speed controller on firmware 2.0.9 and keeps open loop on 2.0.8 and older. Slow driving and slow turns in place are smooth: on concrete at 0.2 rad/s the tracks no longer stick or read zero, and no reading passes 0.09 m/s. See *Control modes* under *Rover Pro*.
+- **Know which firmware a robot runs.** The startup log, the read-only parameters ``firmware_build`` and ``firmware_version`` (for example ``"2.0.9"``), the ``~/get_robot_info`` service and ``/diagnostics`` all report it. See *Which firmware does my robot run?*.
+- **One-command health check.** ``ros2 run roverrobotics_driver rover_pro_doctor`` prints every Rover Pro subsystem (link, board, firmware, controller, each track, flipper, battery, thermal, safety, teleop, odometry, polling), worst first, with what to check.
+- **No drive-off after a link loss or a board restart.** After the serial link drops, the board restarts, a firmware setting is written or the control mode changes, commands are ignored until a zero command arrives or the command stream goes quiet. A held stick or a queued command can no longer move the robot by surprise.
+- **Battery voltage you can trust.** The Rover Pro voltage was about twice the real value; it is now measured per battery section with calibration values from a multimeter check, and reports unknown instead of a stale or start-up value. The charging status comes from the dock's own signal.
+- **PS5 flipper control** on L2/R2, with the speed step shown on the controller's LEDs.
+- **Shipping limits on.** 1.5 m/s and 4.84 rad/s top speed on every command source; the PS5 reaches 1.10 m/s and 4.84 rad/s.
+
+### Bug fixes
+
+- **Fixed a NaN or very large command driving at full power.** The motor command was converted to an integer before it was limited, so NaN or a huge value became full reverse (and a huge flipper command full lift). It is now limited first, and a non-finite command stops the robot.
+- **Fixed a factory reset of the firmware parameters relaxing protection limits.** A reset also loaded the default protection limits into the board, and the driver later wrote them back after a restart, without ``allow_firmware_protection_params``. A factory reset now needs that permission, and protection limits are never written without it.
+- **Fixed a sign typo in the host feed-forward settings reversing the robot.** Start-up values are now range-checked the same way as values set at run time; a bad value is refused with an error and the default is used.
+- **Fixed the Rover Pro battery voltage reading about twice the real value.**
+- **Fixed charging being guessed from a current reading that never sees the charger.** The charging status now comes from the dock register.
+- **Fixed a partly sent serial frame being left on the line** after a write timed out; it is now discarded, and dropped frames are counted on ``/diagnostics``.
+- **Fixed the controller drop-out stop dying silently** on an unexpected error in its reader; it now logs and keeps running.
+- **Fixed rejected commands counting as silence** for the emergency stop, the stall hold and the post-recovery hold, so a NaN stream or commands sent before the first board reply can no longer release a hold.
+
+### Improvements
+
+- **Rover Pro firmware 2.0.4 to 2.0.9 supported,** each identified at every connection by its build number and parameter layout. The firmware parameters in ``pro_config.yaml`` are written to the board and range-checked against that firmware's limits.
+- **Detailed Rover Pro ``/diagnostics``:** 13 statuses with the firmware's own telemetry, the reason when the robot holds still, and an aggregator configuration.
+- **``fw.cl_flags`` 15 on firmware 2.0.9** (low-speed stick-slip handling and the direction-signal filter); 2.0.8 keeps 3.
+- **Optional setpoint dither** (``pro_setpoint_dither``, off by default): the board takes speed in steps of 0.02 m/s per side, so a slow turn is rounded; the dither makes the average match the command.
+- **Per-robot battery calibration** parameters (``battery_volts_per_count_a`` / ``_b``).
+- **Tests on every pull request:** 159 protocol tests against a simulated power board, 58 diagnostics tests, the config checks, and all input-manager tests now run in CI.
+
+### Upgrading a Rover Pro
+
+Update the firmware and this driver together. Robots on firmware 1.0.9 or 2.0.0 lose the flipper calibration when 2.0.9 is flashed with a PICkit and need the flipper recalibrated afterwards; see *Updating the firmware* under *Rover Pro* and the firmware repository's [upgrade guide](https://github.com/RoverRobotics/roverpro-firmware/blob/release/2.1/docs/upgrading-to-2.0.9.md). Other robots are not affected by the Rover Pro changes; the shared emergency-stop and serial-link changes behave as before for them.
+
+</details>
 
 ## Release Notes — October 2026
 
