@@ -1,11 +1,8 @@
 
 # ROS 2 Driver for Rover Robots
 
-  
 
 ## About:
-
-  
 
 - This package is being created to add necessary features and improvements for our robots, specifically for ros2. Our ros2 package has been lacking in regards to out-of-the-box support for items such as URDF, Simulation, Slam, and Navigation. This package aims to bring our ros2 up to speed with all of these features.
 
@@ -24,10 +21,109 @@
 > [!IMPORTANT]
 > **Rover Pro owners: update the motor-board firmware and this driver together.** The driver identifies the firmware build at every start and enables only what that build supports; the firmware's closed loop, settings table and safety features need a matching driver. Update the driver first, then flash the firmware, then check the build the driver reports. The recommended firmware is 2.0.9 (BuildNO 20009). See [Rover Pro](#rover-pro) for what is new, how to read the firmware version, the compatibility table and the flashing guide.
 
-  
-  
+
+## Contents
+
+Each section below is collapsed: click ▶ (the "Show …" line under a heading) to expand it.
+
+- [About](#about)
+- [New here? Start with this](#new-here-start-with-this)
+  - [What you need](#what-you-need)
+  - [ROS words in plain English](#ros-words-in-plain-english)
+  - [Step 1: Install everything](#step-1-install-everything)
+  - [Step 2: Drive](#step-2-drive)
+  - [Step 3: Everyday commands](#step-3-everyday-commands)
+  - [Step 4: Change a setting](#step-4-change-a-setting)
+  - [Step 5: Turn on your sensors](#step-5-turn-on-your-sensors)
+  - [Where things are](#where-things-are)
+- [Installation](#installation)
+- [Usage](#usage)
+  - [What is launched with this?](#what-is-launched-with-this)
+- [Driver Configuration](#driver-configuration)
+  - [Connection](#connection)
+  - [Identification](#identification)
+  - [Kinematics](#kinematics)
+  - [Wheel trim](#wheel-trim)
+  - [Velocity handling](#velocity-handling)
+  - [Stopping and braking](#stopping-and-braking)
+  - [Speed feedback at low speed](#speed-feedback-at-low-speed)
+  - [Feedforward and launch control](#feedforward-and-launch-control)
+  - [Diagnostics](#diagnostics)
+  - [Battery](#battery)
+  - [Motor control gains](#motor-control-gains)
+  - [Control mode](#control-mode)
+  - [Speed limits and steering response](#speed-limits-and-steering-response)
+  - [Topics and frames](#topics-and-frames)
+  - [Emergency stop](#emergency-stop)
+- [Published Topics and Units](#published-topics-and-units)
+  - [`/joint_states` (`sensor_msgs/JointState`)](#joint_states-sensor_msgsjointstate)
+  - [`/odometry/wheels` (`nav_msgs/Odometry`)](#odometrywheels-nav_msgsodometry)
+  - [`/cmd_vel` (`geometry_msgs/Twist`, subscribed)](#cmd_vel-geometry_msgstwist-subscribed)
+  - [`rover_<robot_type>/battery_status` (`sensor_msgs/BatteryState`)](#rover_robot_typebattery_status-sensor_msgsbatterystate)
+  - [`rover_<robot_type>/serial_number` (`std_msgs/String`)](#rover_robot_typeserial_number-std_msgsstring)
+  - [`/soft_estop/status` (`std_msgs/Bool`)](#soft_estopstatus-std_msgsbool)
+  - [`/robot_info` (`std_msgs/Float32MultiArray`)](#robot_info-std_msgsfloat32multiarray)
+  - [`/robot_status` (`std_msgs/Float32MultiArray`)](#robot_status-std_msgsfloat32multiarray)
+  - [`/diagnostics` (`diagnostic_msgs/DiagnosticArray`, 5 Hz)](#diagnostics-diagnostic_msgsdiagnosticarray-5-hz)
+  - [Timestamps](#timestamps)
+- [Rover Pro](#rover-pro)
+  - [What's new for the Rover Pro](#whats-new-for-the-rover-pro)
+  - [Which firmware does my robot run?](#which-firmware-does-my-robot-run)
+  - [Firmware compatibility](#firmware-compatibility)
+  - [Updating the firmware](#updating-the-firmware)
+  - [Control modes](#control-modes)
+  - [Why the robot holds still](#why-the-robot-holds-still)
+  - [Configuring ``pro_config.yaml``](#configuring-pro_configyaml)
+  - [Closed-loop options (``fw.cl_flags``)](#closed-loop-options-fwcl_flags)
+  - [Teleop on the Rover Pro (PS5)](#teleop-on-the-rover-pro-ps5)
+  - [Tuning](#tuning)
+  - [Rover Pro diagnostics](#rover-pro-diagnostics)
+  - [Rover Pro troubleshooting](#rover-pro-troubleshooting)
+- [Adding Sensors (IMU, LiDAR, GPS, Camera)](#adding-sensors-imu-lidar-gps-camera)
+  - [BNO055 IMU](#bno055-imu)
+  - [RPLIDAR S2 (2D LiDAR)](#rplidar-s2-2d-lidar)
+  - [SICK multiScan136 (3D LiDAR)](#sick-multiscan136-3d-lidar)
+  - [GPS (jazzy branch)](#gps-jazzy-branch)
+  - [Intel RealSense camera](#intel-realsense-camera)
+  - [Sensor not found](#sensor-not-found)
+  - [Installing the sensor software by hand](#installing-the-sensor-software-by-hand)
+- [Robot Description Setup](#robot-description-setup)
+  - [Transformations and Sensor Links](#transformations-and-sensor-links)
+- [Navigation2 and Slam Toolbox](#navigation2-and-slam-toolbox)
+- [Simulation with Gazebo](#simulation-with-gazebo)
+- [Troubleshooting](#troubleshooting)
+- [Release Notes — December 2026](#release-notes--december-2026)
+  - [Highlights](#highlights)
+  - [Bug fixes](#bug-fixes)
+  - [Improvements](#improvements)
+  - [Upgrading a Rover Pro](#upgrading-a-rover-pro)
+- [Release Notes — November 2026](#release-notes--november-2026)
+  - [Highlights](#highlights-1)
+  - [Bug fixes](#bug-fixes-1)
+  - [Improvements](#improvements-1)
+- [Release Notes — October 2026](#release-notes--october-2026)
+  - [Highlights](#highlights-2)
+  - [Bug fixes](#bug-fixes-2)
+  - [Improvements](#improvements-2)
+  - [Steadier IMU timing](#steadier-imu-timing)
+  - [Changes to be aware of](#changes-to-be-aware-of)
+  - [Known issues](#known-issues)
+  - [Development timeline](#development-timeline)
+- [Release Notes — September 2026](#release-notes--september-2026)
+  - [Highlights](#highlights-3)
+  - [MITI drive update](#miti-drive-update)
+  - [MAX 130 drive update](#max-130-drive-update)
+  - [What's new](#whats-new)
+  - [Bug fixes](#bug-fixes-3)
+  - [Improvements](#improvements-3)
+  - [Changes to be aware of](#changes-to-be-aware-of-1)
+  - [Known issues](#known-issues-1)
+  - [Development timeline](#development-timeline-1)
 
 ## New here? Start with this
+
+<details>
+<summary>Show the quick start for first-time users</summary>
 
 This section is for anyone who has never used ROS. It takes you from a fresh computer to a driving robot, and shows where everything lives. You do not need to read the rest of this page to get started.
 
@@ -145,7 +241,13 @@ Everything is inside ``~/rover_workspace/src/roverrobotics_ros2``:
 
 The MAX has one config per wheel size: ``max_130_config.yaml`` for 13 inch wheels and ``max_150_config.yaml`` for 15 inch. The install script points the MAX launch files at the right one.
 
+</details>
+
+
 ## Installation:
+
+<details>
+<summary>Show installation options</summary>
 
 Installation is made simple through two options:
 
@@ -201,7 +303,13 @@ source install/setup.sh
 
 ```
 
+</details>
+
+
 ## Usage
+
+<details>
+<summary>Show launch commands and PS4/PS5 controller teleop</summary>
 
 Source your workspace and launch your robot via:
 
@@ -281,7 +389,13 @@ The estop buttons work on both the PS4 and the PS5 controller. They are defined 
 
 If a controller connected to the robot goes out of range, its link can stall without disconnecting, and the joystick driver keeps repeating the last stick position ([ros-drivers/joystick_drivers#92](https://github.com/ros-drivers/joystick_drivers/issues/92)), so the robot would keep driving. The input manager watches the controller's own report stream instead: a connected PS4 or PS5 controller sends several hundred reports a second even with the sticks still. If none arrive for 0.5 s, it sends one stop command and ignores the sticks until the controller is back **and the operator presses the emergency-stop reset button (Circle)**. Centred sticks are not accepted as proof: after a controller powers off and on, the joystick driver reports a stick that is still held as centred until it next moves, so a held stick would have re-armed the robot on its own. It needs read access to the controller's raw device, which the install scripts' udev rules give; without it, it logs a warning and the controller works as before. Commands from anything else, such as navigation or remote teleoperation, are not affected.
 
+</details>
+
+
 ## Driver Configuration
+
+<details>
+<summary>Show driver configuration parameters</summary>
 
 Each robot has a config file in ``roverrobotics_driver/config`` (for example ``mega_config.yaml``) that is loaded by its launch file. The parameters below control the drivetrain.
 
@@ -570,7 +684,13 @@ journalctl -u roverrobotics -f --grep "Estop state is|Software Estop"           
 
 Measured on a loaded MAX 130: from 2.4 m/s the robot stops in about 0.65 s; from full speed (about 4.6 m/s) in about 1.4 s. An emergency stop at full speed returns a large amount of energy to the battery and briefly raised the bus to about 55 V in testing, so do not use it as the routine way of stopping at top speed.
 
+</details>
+
+
 ## Published Topics and Units
+
+<details>
+<summary>Show topics, message types and units</summary>
 
 All values are SI, following standard ROS message conventions. The message types carry no unit metadata, so they are listed here.
 
@@ -725,7 +845,28 @@ Every message type that has a header carries a stamp set from the node clock: ``
 
 Per-wheel RPM and battery state are both available on stamped topics already: use ``/joint_states`` and ``rover_<type>/battery_status`` when you need to correlate readings in time.
 
+</details>
+
+
 ## Rover Pro
+
+<details>
+<summary>Show Rover Pro firmware, configuration, teleop and troubleshooting</summary>
+
+**In this section:**
+
+- [What's new for the Rover Pro](#whats-new-for-the-rover-pro)
+- [Which firmware does my robot run?](#which-firmware-does-my-robot-run)
+- [Firmware compatibility](#firmware-compatibility)
+- [Updating the firmware](#updating-the-firmware)
+- [Control modes](#control-modes)
+- [Why the robot holds still](#why-the-robot-holds-still)
+- [Configuring `pro_config.yaml`](#configuring-pro_configyaml)
+- [Closed-loop options (`fw.cl_flags`)](#closed-loop-options-fwcl_flags)
+- [Teleop on the Rover Pro (PS5)](#teleop-on-the-rover-pro-ps5)
+- [Tuning](#tuning)
+- [Rover Pro diagnostics](#rover-pro-diagnostics)
+- [Rover Pro troubleshooting](#rover-pro-troubleshooting)
 
 The Rover Pro differs from the other robots: it is a tracked robot with a front flipper, it talks to one motor board over USB serial (``/dev/rover-pro``) instead of CAN, and that board runs its own firmware with an optional speed controller. Everything in this section applies to the Pro only. Its settings live in ``roverrobotics_driver/config/pro_config.yaml``, its controller mapping in ``roverrobotics_driver/config/topics_pro.yaml``. Start it with ``ros2 launch roverrobotics_driver pro.launch.py`` (driver only) or ``pro_teleop.launch.py`` (driver and PS5 controller).
 
@@ -1083,54 +1224,13 @@ Common ``/diagnostics`` messages:
 
 **Another tool cannot open ``/dev/rover-pro``.** Stop the robot software first (``sudo systemctl stop roverrobotics``) and check that nothing else has the port open (``sudo fuser /dev/rover-pro``).
 
-## Troubleshooting
+</details>
 
-**The robot stops responding a few seconds after the driver starts, or never responds after boot.** If ``/joy`` and ``/cmd_vel`` stop reaching the driver roughly 20 to 30 seconds after every start, while the controller stays connected, the ROS 2 middleware has stopped delivering messages between processes on the robot. On an Orin Nano running JetPack 6 (L4T R36.4) this was traced to Fast DDS's shared-memory transport. Switching the robot to Cyclone DDS fixes it:
-
-```bash
-sudo apt install ros-${ROS_DISTRO}-rmw-cyclonedds-cpp
-echo "export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" >> ~/.bashrc
-```
-
-Also add ``export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`` near the top of ``/usr/sbin/roverrobotics`` so the service uses it, then restart the service. Every process that talks to the robot, including any diagnostic script, should use the same middleware.
-
-**A new controller will not pair.** If a Bluetooth scan finds no devices at all, reset the adapter and scan again:
-
-```bash
-sudo systemctl restart bluetooth
-sudo hciconfig hci0 reset
-```
-
-A PS4 controller must reconnect itself: after pairing, press its PS button rather than connecting from the robot.
-
-**The controller pairs but the robot does not see it** (no ``/dev/input/js0``). Run ``bluetoothctl info <address>``: ``Bonded: no`` means the pairing was not saved, which happens when the computer's Bluetooth is not pairable, and the controller is then refused. Run ``bluetoothctl remove <address>`` and ``bluetoothctl pairable on``, put the controller back in pairing mode and pair again; ``Bonded: yes`` means it worked.
-
-**``VESC n feedback stale ... holding all motors stopped``.** The driver stops the robot when any motor controller has not reported its speed for 250 ms, because the wheel controller would otherwise keep driving that wheel on a frozen speed reading. One such line at startup, before the first status frames arrive, is normal. If it repeats, check that VESC's power and CAN wiring.
-
-**``CAN interface <name> not found``, followed by ``Error when connecting to robot``.** The ``device_port`` in the robot config does not exist. On CAN robots it should be ``rovercan``; confirm with ``ip -br link`` and see *Connection*.
-
-**The controller and the robot stop when the robot leaves the WiFi, and come back when it returns.** By default Cyclone DDS ties all ROS traffic to the WiFi address, including messages between programs on the robot itself, so losing the WiFi stops the controller, the input manager and the driver from hearing each other. The log shows ``ddsi_udp_conn_write ... failed with retcode -1``. Re-run ``./setup_rover.sh --with-cyclone``: it sets up Cyclone so the robot's own traffic goes over loopback, which never goes away, and the WiFi and Ethernet ports are optional extras for laptops on the network. Tested on Humble and Jazzy with the WiFi off for 20 seconds: no gap. See the install scripts' README for details.
-
-**The wheels keep turning for about a second after the service is stopped.** When the driver exits cleanly it sends a brake command to every motor controller, but only if systemd lets it shut down in order. The service installed by ``setup_rover.sh`` does this (``KillMode=mixed``, ``KillSignal=SIGINT``). On a robot installed before this change, re-run ``./setup_rover.sh --with-service``. A hard crash or ``kill -9`` cannot send the brake; to cover that case, set a *Timeout Brake Current* on each VESC in VESC Tool so the controllers brake rather than coast.
-
-## Simulation with Gazebo
-The simulation has its own repository: **[Rover Land](https://github.com/RoverRobotics/rover_land)** (ROS 2 Jazzy, Gazebo Harmonic). It has test worlds (a mobility course with ramps, stairs and rubble, a warehouse with loading docks, an apartment, a farm and a city block), every Rover robot including the tracked Pro with flippers, several robots in one world, a drone, and PS5/PS4 driving. Its README walks through the whole install, starting from a fresh Ubuntu 24.04.
-
-The robot models it uses are the ones in this repository (``roverrobotics_description``), so the simulated robots match the real ones; Rover Land's ``rover.repos`` fetches this repository for you:
-
-```bash
-mkdir -p ~/rover_ws/src && cd ~/rover_ws/src
-git clone -b jazzy https://github.com/RoverRobotics/rover_land.git
-vcs import < rover_land/rover.repos
-cd ~/rover_ws && rosdep install --from-paths src --ignore-src -y
-colcon build --symlink-install --packages-up-to roverrobotics_gazebo
-source install/setup.bash
-ros2 launch roverrobotics_gazebo world.launch.py
-```
-
-The package inside Rover Land keeps the name ``roverrobotics_gazebo``, so existing launch commands (``ros2 launch roverrobotics_gazebo <robot>_gazebo.launch.py``) still work once it is installed. If you have an older clone of this repository that still contains ``roverrobotics_gazebo/``, ``git pull`` first, or colcon reports two packages with the same name.
 
 ## Adding Sensors (IMU, LiDAR, GPS, Camera)
+
+<details>
+<summary>Show sensor setup</summary>
 
 Every sensor is added with the same five steps. Do them in order, and check each one before moving on:
 
@@ -1306,7 +1406,14 @@ source install/setup.bash
 
 The ``bno055`` branch above is ``flynneva/bno055`` with the startup fix from its pull request 85.
 
+</details>
+
+
 ## Robot Description Setup
+
+<details>
+<summary>Show robot description and sensor links</summary>
+
 Our ROS2 packages now implement URDF setups for all Rover Robots! The ``roverrobotics_description`` package implements all of the URDF configs and launches. You can view a URDF using the following:
 ```bash
 ros2 launch roverrobotics_description display_<robot>.launch.py
@@ -1374,7 +1481,14 @@ Here is an example that places a RPLidar S2 relative to the ``base_link`` instea
 </robot>
 ```
 
+</details>
+
+
 ## Navigation2 and Slam Toolbox
+
+<details>
+<summary>Show Navigation2 and Slam Toolbox setup</summary>
+
 We have provided launch files and configs for Navigation2 and Slam Toolbox. They are available in the ``roverrobotics_driver`` package.
 
 They are optional, so ``rosdep install`` does not install them. Install them once before using these launch files:
@@ -1433,7 +1547,141 @@ We also recommend these ROS2 tutorial playlists from [Articulated Robotics](http
 
 ---
 
+</details>
+
+
+## Simulation with Gazebo
+
+<details>
+<summary>Show simulation setup</summary>
+
+The simulation has its own repository: **[Rover Land](https://github.com/RoverRobotics/rover_land)** (ROS 2 Jazzy, Gazebo Harmonic). It has test worlds (a mobility course with ramps, stairs and rubble, a warehouse with loading docks, an apartment, a farm and a city block), every Rover robot including the tracked Pro with flippers, several robots in one world, a drone, and PS5/PS4 driving. Its README walks through the whole install, starting from a fresh Ubuntu 24.04.
+
+The robot models it uses are the ones in this repository (``roverrobotics_description``), so the simulated robots match the real ones; Rover Land's ``rover.repos`` fetches this repository for you:
+
+```bash
+mkdir -p ~/rover_ws/src && cd ~/rover_ws/src
+git clone -b jazzy https://github.com/RoverRobotics/rover_land.git
+vcs import < rover_land/rover.repos
+cd ~/rover_ws && rosdep install --from-paths src --ignore-src -y
+colcon build --symlink-install --packages-up-to roverrobotics_gazebo
+source install/setup.bash
+ros2 launch roverrobotics_gazebo world.launch.py
+```
+
+The package inside Rover Land keeps the name ``roverrobotics_gazebo``, so existing launch commands (``ros2 launch roverrobotics_gazebo <robot>_gazebo.launch.py``) still work once it is installed. If you have an older clone of this repository that still contains ``roverrobotics_gazebo/``, ``git pull`` first, or colcon reports two packages with the same name.
+
+</details>
+
+
+## Troubleshooting
+
+<details>
+<summary>Show troubleshooting</summary>
+
+**The robot stops responding a few seconds after the driver starts, or never responds after boot.** If ``/joy`` and ``/cmd_vel`` stop reaching the driver roughly 20 to 30 seconds after every start, while the controller stays connected, the ROS 2 middleware has stopped delivering messages between processes on the robot. On an Orin Nano running JetPack 6 (L4T R36.4) this was traced to Fast DDS's shared-memory transport. Switching the robot to Cyclone DDS fixes it:
+
+```bash
+sudo apt install ros-${ROS_DISTRO}-rmw-cyclonedds-cpp
+echo "export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp" >> ~/.bashrc
+```
+
+Also add ``export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`` near the top of ``/usr/sbin/roverrobotics`` so the service uses it, then restart the service. Every process that talks to the robot, including any diagnostic script, should use the same middleware.
+
+**A new controller will not pair.** If a Bluetooth scan finds no devices at all, reset the adapter and scan again:
+
+```bash
+sudo systemctl restart bluetooth
+sudo hciconfig hci0 reset
+```
+
+A PS4 controller must reconnect itself: after pairing, press its PS button rather than connecting from the robot.
+
+**The controller pairs but the robot does not see it** (no ``/dev/input/js0``). Run ``bluetoothctl info <address>``: ``Bonded: no`` means the pairing was not saved, which happens when the computer's Bluetooth is not pairable, and the controller is then refused. Run ``bluetoothctl remove <address>`` and ``bluetoothctl pairable on``, put the controller back in pairing mode and pair again; ``Bonded: yes`` means it worked.
+
+**``VESC n feedback stale ... holding all motors stopped``.** The driver stops the robot when any motor controller has not reported its speed for 250 ms, because the wheel controller would otherwise keep driving that wheel on a frozen speed reading. One such line at startup, before the first status frames arrive, is normal. If it repeats, check that VESC's power and CAN wiring.
+
+**``CAN interface <name> not found``, followed by ``Error when connecting to robot``.** The ``device_port`` in the robot config does not exist. On CAN robots it should be ``rovercan``; confirm with ``ip -br link`` and see *Connection*.
+
+**The controller and the robot stop when the robot leaves the WiFi, and come back when it returns.** By default Cyclone DDS ties all ROS traffic to the WiFi address, including messages between programs on the robot itself, so losing the WiFi stops the controller, the input manager and the driver from hearing each other. The log shows ``ddsi_udp_conn_write ... failed with retcode -1``. Re-run ``./setup_rover.sh --with-cyclone``: it sets up Cyclone so the robot's own traffic goes over loopback, which never goes away, and the WiFi and Ethernet ports are optional extras for laptops on the network. Tested on Humble and Jazzy with the WiFi off for 20 seconds: no gap. See the install scripts' README for details.
+
+**The wheels keep turning for about a second after the service is stopped.** When the driver exits cleanly it sends a brake command to every motor controller, but only if systemd lets it shut down in order. The service installed by ``setup_rover.sh`` does this (``KillMode=mixed``, ``KillSignal=SIGINT``). On a robot installed before this change, re-run ``./setup_rover.sh --with-service``. A hard crash or ``kill -9`` cannot send the brake; to cover that case, set a *Timeout Brake Current* on each VESC in VESC Tool so the controllers brake rather than coast.
+
+</details>
+
+
+## Release Notes — December 2026
+
+<details>
+<summary>Show December 2026 release notes</summary>
+
+This release brings full support for the Rover Pro's power board, firmware 2.0.4 to 2.0.9 (BuildNO 20004 to 20009), and makes the Rover Pro use the board's own closed-loop speed control on firmware 2.0.9. It adds detailed Rover Pro status on ``/diagnostics`` and a one-command health check, a battery voltage that is right and a charging status from the dock, PS5 flipper control, and a set of safety changes: the robot no longer drives off on an old command after a link loss or a board restart, a NaN or out-of-range command stops the robot instead of driving it, and protection limits are never changed without permission. Firmware 2.0.9 itself is released in the [roverpro-firmware](https://github.com/RoverRobotics/roverpro-firmware/releases) repository. Every change was tested in unit tests against a simulated power board and on a Rover Pro on a stand, on concrete and on a rubber mat.
+
+### Highlights
+
+- **Firmware closed loop on 2.0.9, automatically.** ``control_mode: auto`` (the shipped value) runs the board's own speed controller on firmware 2.0.9 and keeps open loop on 2.0.8 and older. Slow driving and slow turns in place are smooth: on concrete at 0.2 rad/s the tracks no longer stick or read zero, and no reading passes 0.09 m/s. See *Control modes* under *Rover Pro*.
+- **Know which firmware a robot runs.** The startup log, the read-only parameters ``firmware_build`` and ``firmware_version`` (for example ``"2.0.9"``), the ``~/get_robot_info`` service and ``/diagnostics`` all report it. See *Which firmware does my robot run?*.
+- **One-command health check.** ``ros2 run roverrobotics_driver rover_pro_doctor`` prints every Rover Pro subsystem (link, board, firmware, controller, each track, flipper, battery, thermal, safety, teleop, odometry, polling), worst first, with what to check.
+- **No drive-off after a link loss or a board restart.** After the serial link drops, the board restarts, a firmware setting is written or the control mode changes, commands are ignored until a zero command arrives or the command stream goes quiet. A held stick or a queued command can no longer move the robot by surprise.
+- **Battery voltage you can trust.** The Rover Pro voltage was about twice the real value; it is now measured per battery section with calibration values from a multimeter check, and reports unknown instead of a stale or start-up value. The charging status comes from the dock's own signal.
+- **PS5 flipper control** on L2/R2, with the speed step shown on the controller's LEDs.
+- **Shipping limits on.** 1.5 m/s and 4.84 rad/s top speed on every command source; the PS5 reaches 1.10 m/s and 4.84 rad/s.
+
+### Bug fixes
+
+- **Fixed a NaN or very large command driving at full power.** The motor command was converted to an integer before it was limited, so NaN or a huge value became full reverse (and a huge flipper command full lift). It is now limited first, and a non-finite command stops the robot.
+- **Fixed a factory reset of the firmware parameters relaxing protection limits.** A reset also loaded the default protection limits into the board, and the driver later wrote them back after a restart, without ``allow_firmware_protection_params``. A factory reset now needs that permission, and protection limits are never written without it.
+- **Fixed a sign typo in the host feed-forward settings reversing the robot.** Start-up values are now range-checked the same way as values set at run time; a bad value is refused with an error and the default is used.
+- **Fixed the Rover Pro battery voltage reading about twice the real value.**
+- **Fixed charging being guessed from a current reading that never sees the charger.** The charging status now comes from the dock register.
+- **Fixed a partly sent serial frame being left on the line** after a write timed out; it is now discarded, and dropped frames are counted on ``/diagnostics``.
+- **Fixed the controller drop-out stop dying silently** on an unexpected error in its reader; it now logs and keeps running.
+- **Fixed rejected commands counting as silence** for the emergency stop, the stall hold and the post-recovery hold, so a NaN stream or commands sent before the first board reply can no longer release a hold.
+
+### Improvements
+
+- **Rover Pro firmware 2.0.4 to 2.0.9 supported,** each identified at every connection by its build number and parameter layout. The firmware parameters in ``pro_config.yaml`` are written to the board and range-checked against that firmware's limits.
+- **Detailed Rover Pro ``/diagnostics``:** 13 statuses with the firmware's own telemetry, the reason when the robot holds still, and an aggregator configuration.
+- **``fw.cl_flags`` 15 on firmware 2.0.9** (low-speed stick-slip handling and the direction-signal filter); 2.0.8 keeps 3.
+- **Optional setpoint dither** (``pro_setpoint_dither``, off by default): the board takes speed in steps of 0.02 m/s per side, so a slow turn is rounded; the dither makes the average match the command.
+- **Per-robot battery calibration** parameters (``battery_volts_per_count_a`` / ``_b``).
+- **Tests on every pull request:** 159 protocol tests against a simulated power board, 58 diagnostics tests, the config checks, and all input-manager tests now run in CI.
+
+### Upgrading a Rover Pro
+
+Update the firmware and this driver together. Robots on firmware 1.0.9 or 2.0.0 lose the flipper calibration when 2.0.9 is flashed with a PICkit and need the flipper recalibrated afterwards; see *Updating the firmware* under *Rover Pro* and the firmware repository's [upgrade guide](https://github.com/RoverRobotics/roverpro-firmware/blob/release/2.1/docs/upgrading-to-2.0.9.md). Other robots are not affected by the Rover Pro changes; the shared emergency-stop and serial-link changes behave as before for them.
+
+</details>
+
+## Release Notes — November 2026
+
+<details>
+<summary>Show November 2026 release notes</summary>
+
+This release follows the October release. It adds test worlds for the robots and then moves the simulation into its own repository, Rover Land, fixes the MAX model and the driver's declared dependencies, and runs a CI workflow with unit tests on every pull request.
+
+### Highlights
+
+- **Simulation now lives in its own repository, [Rover Land](https://github.com/RoverRobotics/rover_land).** The ``roverrobotics_gazebo`` package moved there with its history and the same package name; Rover Land fetches this repository for the robot models. See *Simulation with Gazebo*.
+- **Rover Land test worlds:** a proving ground, a farm, a warehouse, an apartment and a city, with a world launcher, a world generator and moving tracks on the Rover Pro model.
+- **CI on every pull request.** A GitHub Actions workflow builds the packages and runs the unit tests: drive kinematics, the PID, the VESC protocol, motion control, the config checks and the teleop.
+
+### Bug fixes
+
+- **Fixed ``max.urdf``.** It held an early copy of the MITI model (robot name ``rover_miti``) and pointed at a mesh that does not exist. It now includes ``max_150.urdf``, the MAX with 15 in wheels, so the old file name still loads the right robot.
+- **Fixed missing run-time dependencies.** The launch files use ``robot_state_publisher``, ``joint_state_publisher``, ``xacro``, ``joy_linux``, ``roverrobotics_input_manager`` and PyYAML, but ``package.xml`` did not list them, so rosdep did not install them. They are now declared.
+
+### Improvements
+
+- **Navigation2 install command** in *Navigation2 and Slam Toolbox*: Navigation2, SLAM Toolbox and robot_localization are optional and not installed by rosdep, and ``navigation_launch.py`` fails without them.
+- **LICENSE and NOTICE name the copyright owner,** Rover Robotics Inc.
+
+</details>
+
 ## Release Notes — October 2026
+
+<details>
+<summary>Show October 2026 release notes</summary>
 
 This release follows the September release. It reports the robot's state on the controller's light bar and rumble, publishes why the robot will or will not move on ``/diagnostics``, stops the robot when the controller goes out of range, fixes a driver freeze on ROS 2 Jazzy, corrects the battery current reading, moves the controller emergency stop to Cross, verifies the MAX 130 drive update on ROS 2 Jazzy, adds GPS to the jazzy branch and adds a beginner guide to this README. It also stops the controller's D-pad at the speed limit and keeps load sag from setting off the battery warning. Every change listed here was tested on hardware before release.
 
@@ -1534,7 +1782,13 @@ A dated record of the work in this release, for reference.
 
 ---
 
+</details>
+
+
 ## Release Notes — September 2026
+
+<details>
+<summary>Show September 2026 release notes</summary>
 
 This release is a reliability and driving-quality update for every CAN robot (Mini, MITI, MAX and MEGA). It makes wheel speed and odometry correct, fixes a runaway-wheel defect, makes stops smooth and battery-safe, adds a controller emergency stop and battery calibration, and brings the Humble and Jazzy branches to the same driver code. The MITI also gains accurate low-speed driving with feedforward wheel control. Every change listed here was tested on hardware before release.
 
@@ -1669,3 +1923,5 @@ A dated record of the work in this release, for reference.
 | 2026-09-29 | Added battery calibration, set 0% to 3.4 V per cell, and verified the release on two MITIs, including a cold power cycle. | Two MITIs |
 | 2026-09-29 | Calibrated the MAX 130 without payload: *Hall Interpolation ERPM* 50, effective wheel radius 0.155 and track width 0.90, and feedforward from stand and ground holds in both directions. | MAX 130: tape 3.015 m for 3.0 m commanded, odometry −0.5%; pivot 104%, arc 98% |
 | 2026-09-30 | Lowered the MAX 130 gains for feedforward and added ``ff_correction_decay``. Traced the forward creep before a pivot to a correction frozen by the launch hold and added ``ff_correction_release``. Traced inconsistent stops to the braking band handing a still-accelerating wheel to the PID; set ``brake_momentum_carry`` and ``brake_band_duty`` 0.20. Added the gentle start limits, then moved them from the measured speed to the command after a speed dip while weaving, and extended ``ff_correction_release`` to corrections left over from a turn. Added the MAX controller limits. Each change was tested on a stand and then in a recorded pad drive. | MAX 130: arc 103%, pivot 102%; forward drift before a pivot 0.16 → 0.08 m; 35 of 35 stops on the band; launch current median 31 → 16 A; weaving speed dip median 20% → 4%; pivot-start current median 37 → 21 A |
+
+</details>
