@@ -51,6 +51,7 @@ Each section below is collapsed: click ▶ (the "Show …" line under a heading)
 - [Simulation with Gazebo](#simulation-with-gazebo)
 - [Troubleshooting](#troubleshooting)
 - [Release Notes — December 2026](#release-notes--december-2026)
+- [Release Notes — November 2026](#release-notes--november-2026)
 - [Release Notes — October 2026](#release-notes--october-2026)
 - [Release Notes — September 2026](#release-notes--september-2026)
 
@@ -1584,6 +1585,31 @@ This release brings full support for the Rover Pro's power board, firmware 2.0.4
 ### Upgrading a Rover Pro
 
 Update the firmware and this driver together. Robots on firmware 1.0.9 or 2.0.0 lose the flipper calibration when 2.0.9 is flashed with a PICkit and need the flipper recalibrated afterwards; see *Updating the firmware* under *Rover Pro* and the firmware repository's [upgrade guide](https://github.com/RoverRobotics/roverpro-firmware/blob/release/2.1/docs/upgrading-to-2.0.9.md). Other robots are not affected by the Rover Pro changes; the shared emergency-stop and serial-link changes behave as before for them.
+
+</details>
+
+## Release Notes — November 2026
+
+<details>
+<summary>Show November 2026 release notes</summary>
+
+This release follows the October release. It adds test worlds for the robots and then moves the simulation into its own repository, Rover Land, fixes the MAX model and the driver's declared dependencies, and runs a CI workflow with unit tests on every pull request.
+
+### Highlights
+
+- **Simulation now lives in its own repository, [Rover Land](https://github.com/RoverRobotics/rover_land).** The ``roverrobotics_gazebo`` package moved there with its history and the same package name; Rover Land fetches this repository for the robot models. See *Simulation with Gazebo*.
+- **Rover Land test worlds:** a proving ground, a farm, a warehouse, an apartment and a city, with a world launcher, a world generator and moving tracks on the Rover Pro model.
+- **CI on every pull request.** A GitHub Actions workflow builds the packages and runs the unit tests: drive kinematics, the PID, the VESC protocol, motion control, the config checks and the teleop.
+
+### Bug fixes
+
+- **Fixed ``max.urdf``.** It held an early copy of the MITI model (robot name ``rover_miti``) and pointed at a mesh that does not exist. It now includes ``max_150.urdf``, the MAX with 15 in wheels, so the old file name still loads the right robot.
+- **Fixed missing run-time dependencies.** The launch files use ``robot_state_publisher``, ``joint_state_publisher``, ``xacro``, ``joy_linux``, ``roverrobotics_input_manager`` and PyYAML, but ``package.xml`` did not list them, so rosdep did not install them. They are now declared.
+
+### Improvements
+
+- **Navigation2 install command** in *Navigation2 and Slam Toolbox*: Navigation2, SLAM Toolbox and robot_localization are optional and not installed by rosdep, and ``navigation_launch.py`` fails without them.
+- **LICENSE and NOTICE name the copyright owner,** Rover Robotics Inc.
 
 </details>
 
