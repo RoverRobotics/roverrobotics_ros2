@@ -51,6 +51,7 @@ Each section below is collapsed: click ▶ (the "Show …" line under a heading)
 - [Simulation with Gazebo](#simulation-with-gazebo)
 - [Troubleshooting](#troubleshooting)
 - [Release Notes — December 2026](#release-notes--december-2026)
+- [Release Notes — November 2026](#release-notes--november-2026)
 - [Release Notes — October 2026](#release-notes--october-2026)
 - [Release Notes — September 2026](#release-notes--september-2026)
 
@@ -1538,6 +1539,23 @@ This release brings full support for the Rover Pro's power board, firmware 2.0.4
 ### Upgrading a Rover Pro
 
 Update the firmware and this driver together. Robots on firmware 1.0.9 or 2.0.0 lose the flipper calibration when 2.0.9 is flashed with a PICkit and need the flipper recalibrated afterwards; see *Updating the firmware* under *Rover Pro* and the firmware repository's [upgrade guide](https://github.com/RoverRobotics/roverpro-firmware/blob/release/2.1/docs/upgrading-to-2.0.9.md). Other robots are not affected by the Rover Pro changes; the shared emergency-stop and serial-link changes behave as before for them.
+
+</details>
+
+## Release Notes — November 2026
+
+<details>
+<summary>Show November 2026 release notes</summary>
+
+This release follows the October release. It runs a CI workflow with unit tests on every pull request and names the copyright owner in the license files.
+
+### Highlights
+
+- **CI on every pull request.** A GitHub Actions workflow builds the packages and runs the unit tests: drive kinematics, the PID, the VESC protocol, motion control, the config checks and the teleop.
+
+### Improvements
+
+- **LICENSE and NOTICE name the copyright owner,** Rover Robotics Inc.
 
 </details>
 
